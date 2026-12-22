@@ -30,7 +30,18 @@ With a Claude model, ask “Draw me how your speech pipeline works” or ask for
 The face moves aside (above the board on phones) and the drawing builds as the words play. Interrupt to stop drawing, or press Close to hide it and center the face.
 The next drawing starts on a blank board. Only the spoken explanation goes into the conversation.
 
-`board.py` separates silent drawing marks from Claude’s text stream. The browser draws up to six connected steps or a sketch of boxes, circles, lines, arrows and labels with native SVG.
+Say how much detail you want: “a quick sketch of a bicycle” gets a few marks, “a detailed picture of a fox in a forest” gets dozens and takes a minute or more to talk through.
+
+`board.py` separates silent drawing marks from Claude’s text stream, and the browser draws them with native SVG. A drawing is one of these:
+
+- Up to six connected steps, laid out automatically
+- A sketch of up to 160 marks: boxes, circles, ellipses, lines, arrows, labels, open outlines (`poly`, `curve`) and closed ones (`shape`, `blob`). `curve` and `blob` are smooth
+
+Marks can have an outline color, a thin or thick line, and a solid or light fill, from 12 named colors: ink, gray, blue, teal, green, yellow, orange, red, purple, pink, brown and white.
+The board is 440 units square, in tenths. An outline has up to 40 points, a mark up to 600 characters and a label up to 40. Anything malformed or larger is dropped.
+
+A mark appears with the words after it, or after 0.8 seconds if those are not ready. Marks that arrive together are all drawn within 1.6 seconds.
+Marks are checked data, never SVG source: the page only creates fixed elements, and looks colors up in its own table (`web/board.js`).
 
 ## Saved conversations
 

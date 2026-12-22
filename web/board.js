@@ -3,6 +3,13 @@ const panel = document.getElementById("board");
 const paper = panel.querySelector("svg");
 const close = document.getElementById("closeBoard");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+// The only colors there are. Outlines are dark enough to see on the board, fills light enough to read a label on.
+const INK = { ink: "#1d303a", gray: "#66737c", blue: "#1f6fb2", teal: "#0f7c7c", green: "#2f7d32", yellow: "#a67c00", orange: "#b8560f",
+  red: "#b3302a", purple: "#6c4ab0", pink: "#b83b78", brown: "#7a5230", white: "#ffffff", bare: "none" };
+const FILL = { ink: "#33454f", gray: "#c9d0d4", blue: "#9fcdf0", teal: "#9adbd3", green: "#a6d9a0", yellow: "#ffdf6b", orange: "#ffbb7a",
+  red: "#f2968f", purple: "#c9b5ee", pink: "#f7b3cf", brown: "#c9a27e", white: "#ffffff" };
+const WIDTH = { thin: 1.2, thick: 5 };
+const CATCH_UP = 1600; // ms. However many marks come with some words, they are all drawn in this time
 let fresh = true, dismissed = false, timer, pending = [];
 
 // On a phone the board sits above the captions. Use the space left above it
@@ -39,7 +46,37 @@ function arrow(group, x, y, endX, endY) {
   add(group, "path", { d: `M${x},${y}L${endX},${endY}M${wing(angle + 0.6)}L${endX},${endY} ${wing(angle - 0.6)}`, pathLength: 1 });
 }
 
-function draw([kind, x, y, a, b, text]) {
+// Lines through points. Smooth ones are bent at each point along its neighbours (Catmull-Rom), and never leave the board.
+function outline(p, smooth, closed) {
+  const n = p.length / 2, at = (i) => { const k = closed ? (i + n) % n : Math.max(0, Math.min(n - 1, i)); return [p[2 * k], p[2 * k + 1]]; };
+  const keep = (v) => Math.round(10 * Math.max(0, Math.min(440, v))) / 10;
+  let d = `M${at(0)}`;
+  for (let i = 0; i < (closed ? n : n - 1); i++) {
+    const [o, a, b, c] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    d += smooth ? `C${[0, 1].map((k) => keep(a[k] + (b[k] - o[k]) / 6))} ${[0, 1].map((k) => keep(b[k] - (c[k] - a[k]) / 6))} ${b}` : `L${b}`;
+  }
+  return closed ? d + "Z" : d;
+}
+
+function paintStyle(group, { stroke, fill, soft, width } = {}) {
+  for (const el of group.children) {
+    if (el.localName === "text") {
+      if (fill === "ink") el.style.fill = FILL.white;
+      continue;
+    }
+    if (INK[stroke]) el.style.stroke = INK[stroke];
+    if (WIDTH[width]) el.style.strokeWidth = WIDTH[width];
+    if (FILL[fill ?? soft]) {
+      el.style.fill = FILL[fill ?? soft];
+      el.style.fillOpacity = fill ? 1 : 0.5;
+      el.classList.add("filled");
+    }
+  }
+}
+
+function draw(mark) {
+  const style = mark.at(-1)?.constructor === Object ? mark.at(-1) : undefined;
+  const [kind, x, y, a, b, text] = style ? mark.slice(0, -1) : mark;
   const group = add(paper, "g");
   if (kind === "step") {
     const top = 5 + (paper.childElementCount - 1) * 75;
@@ -53,20 +90,32 @@ function draw([kind, x, y, a, b, text]) {
   } else if (kind === "circle") {
     add(group, "circle", { cx: x, cy: y, r: a, pathLength: 1 });
     label(group, x, y, b, a * 1.7, Math.min(22, a));
+  } else if (kind === "ellipse") {
+    add(group, "ellipse", { cx: x, cy: y, rx: a, ry: b, pathLength: 1 });
+    label(group, x, y, text, a * 1.7, Math.min(22, b));
+  } else if (["poly", "curve", "shape", "blob"].includes(kind)) {
+    const closed = kind === "shape" || kind === "blob";
+    const el = add(group, "path", { class: "outline", d: outline(x, kind === "curve" || kind === "blob", closed), pathLength: 1 });
+    if (y) {
+      const r = el.getBBox();
+      label(group, r.x + r.width / 2, r.y + r.height / 2, y, r.width * 0.8, Math.min(22, r.height * 0.5));
+    }
   } else if (kind === "line") {
     add(group, "line", { x1: x, y1: y, x2: a, y2: b, pathLength: 1 });
   } else if (kind === "arrow") {
     arrow(group, x, y, a, b);
   } else if (kind === "text") {
     label(group, x, y, a, Math.max(1, 2 * Math.min(x, 440 - x)));
+    if (INK[style?.stroke]) group.firstChild.style.fill = INK[style.stroke];
   }
+  if (style && kind !== "text") paintStyle(group, style);
 }
 
 function next() {
   timer = null;
-  if (!pending.length) return;
-  draw(pending.shift());
-  timer = setTimeout(next, reduced.matches ? 0 : Math.min(380, 1800 / (pending.length + 1)));
+  // Each mark has a time it is due, so a dense drawing can't fall further and further behind the words
+  while (pending.length && pending[0].due <= performance.now()) draw(pending.shift().mark);
+  if (pending.length) timer = setTimeout(next, Math.max(16, pending[0].due - performance.now()));
 }
 
 export function paint(marks) {
@@ -76,7 +125,8 @@ export function paint(marks) {
     panel.hidden = false;
     fresh = false;
   }
-  pending.push(...marks);
+  const now = performance.now(), gap = reduced.matches ? 0 : Math.min(380, CATCH_UP / marks.length);
+  marks.forEach((mark, i) => pending.push({ mark, due: now + i * gap }));
   if (!timer) next();
 }
 

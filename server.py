@@ -274,11 +274,23 @@ class Talk:
 
     async def _voice(self, turn, queue, t0, times):
         marks = []
-        while (text := await queue.get()) is not None:
+        while True:
+            try:  # the next words may be a while on a detailed drawing, so a mark doesn't wait long for them
+                text = await asyncio.wait_for(queue.get(), 0.8 if marks and marks[0][0] != "step" else None)
+            except TimeoutError:
+                if turn == self.turn:
+                    await self.send(type="draw", turn=turn, board=marks)
+                marks = []
+                continue
+            if text is None:
+                break
             if turn != self.turn:
                 continue
             if isinstance(text, list):  # silent mark for the next spoken words
                 marks.append(text)
+                if len(marks) >= 6 and text[0] != "step":
+                    await self.send(type="draw", turn=turn, board=marks)
+                    marks = []
                 continue
             try:
                 async for a in self._speak(turn, text):

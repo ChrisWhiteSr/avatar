@@ -12,7 +12,7 @@
 #board svg { width:100%; flex:1; min-height:0; fill:none; stroke:#235575; stroke-width:2.6; stroke-linejoin:round; stroke-linecap:round }
 #board text { stroke:none; fill:#1d303a; text-anchor:middle; dominant-baseline:central; font-weight:600 }
 #board text + text { font-weight:400; fill:#314858 }
-#board path { stroke:#a24a19; stroke-width:3 }
+#board path:not(.outline) { stroke:#a24a19; stroke-width:3 }
 body:has(#board:not([hidden])) #face { right:52vw; mask-image:linear-gradient(to left, transparent, black 7%) }
 #board:not([hidden]) ~ #you { display:none }
 #board:not([hidden]) ~ #said { max-height:2lh; padding-block:0; font-size:17px }
@@ -27,7 +27,9 @@ body:has(#board:not([hidden])) #face { right:52vw; mask-image:linear-gradient(to
   #face { transition:top .36s ease-out, right .36s ease-out, bottom .36s ease-out }
   #board:not([hidden]) { animation:appear .28s ease-out }
   #board [pathLength] { stroke-dasharray:1; animation:trace .38s ease-out }
+  #board .filled { animation:trace .38s ease-out, shade .5s ease-out }
   #board text { animation:appear .25s .16s backwards }
   @keyframes trace { from { stroke-dashoffset:1 } to { stroke-dashoffset:0 } }
+  @keyframes shade { from { fill-opacity:0 } }
   @keyframes appear { from { opacity:0 } to { opacity:1 } }
 }
