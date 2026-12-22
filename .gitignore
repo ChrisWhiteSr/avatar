@@ -16,6 +16,7 @@ credentials*
 config.yaml
 *.local.*
 /transcripts/
+/videos/
 avatar-meeting-agent-goals.md
 portraits/b.png
 portraits/options.jpg
