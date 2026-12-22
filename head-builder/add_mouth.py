@@ -114,11 +114,11 @@ for i, x in enumerate(xs):
         arch_z = front[2] - 0.0145 - (x / 0.022) ** 2 * 0.012
         p = np.array((p[0], p[1], min(p[2] - 0.013, arch_z)), "<f4")
         # Smooth, rounded warm tongue in the lower center; darker warm shadow above/behind
-        tf = np.clip((f - 0.66) / 0.28, 0, 1)
+        tf = np.clip((f - 0.36 - 0.32 * lat ** 2) / 0.50, 0, 1)
         tf = tf * tf * (3 - 2 * tf)
-        tongue = tf * np.exp(-((x / (0.58 * reach)) ** 2))
-        depth_shade = 0.72 + 0.28 * f
-        cav_col = np.array((0.11, 0.038, 0.038)) * depth_shade
+        tongue = tf * np.exp(-((x / (0.72 * reach)) ** 2))
+        depth_shade = 0.68 + 0.32 * f + 0.45 * lat ** 2
+        cav_col = np.array((0.18, 0.066, 0.058)) * depth_shade
         tongue_col = np.array((0.33, 0.145, 0.135))
         colour = cav_col * (1 - tongue) + tongue_col * tongue
         # Clamp forward (+Z) cavity motion so mouthPucker/mouthFunnel never push the cavity through static teeth

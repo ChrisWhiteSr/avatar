@@ -20,6 +20,28 @@ const [url, dir] = process.argv.slice(2);
     let n = 0; for (let k = 0; k < d.length; k += 4) n += d[k] - d[k + 2] > 25; return n / 10000;
   }, shot);
   console.log(at(), "skin in the middle of the picture:", warm.toFixed(2)); if (warm < 0.5) fail("no face on screen");
+  // Hold a wide vowel. The shadow below the teeth should be dark red, with no broad black band.
+  await p.evaluate(() => {
+    const pose = head.expression();
+    window.savedExpression = head.expression;
+    head.expression = () => ({ ...pose, jawOpen: 0.36, mouthLowerDownLeft: 0.25, mouthLowerDownRight: 0.25,
+      mouthUpperUpLeft: 0.12, mouthUpperUpRight: 0.12 });
+  });
+  await p.waitForTimeout(1200);
+  const vowel = (await p.screenshot({ path: `${dir}/dude-aa.png` })).toString("base64");
+  const dark = await p.evaluate(async (b64) => {
+    head.expression = window.savedExpression;
+    delete window.savedExpression;
+    const i = new Image(); i.src = `data:image/png;base64,${b64}`; await i.decode();
+    const c = document.createElement("canvas").getContext("2d");
+    c.drawImage(i, -275, -245);
+    const d = c.getImageData(0, 0, 90, 90).data;
+    let n = 0;
+    for (let k = 0; k < d.length; k += 4) if (d[k] < 36) n++;
+    return n;
+  }, vowel);
+  console.log(at(), "near-black mouth pixels:", dark);
+  if (dark > 100) fail("black patch under the teeth");
   await p.fill("#text", "In three sentences, what is this project about?"); await p.press("#text", "Enter");
   await p.waitForFunction(() => head.isAudioPlaying, null, { timeout: 30000 });
   let peak = 0, shots = 0;
