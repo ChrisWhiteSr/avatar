@@ -81,13 +81,13 @@ class Brain:
                 "title": {"type": "string", "description": "A few words"},
                 "target": {"type": "string", "enum": ["topic", "avatar"]},
                 "agent": {"type": "string", "enum": ids},
-                "new_thread": {"type": "boolean", "description": "True only for work unrelated to this agent's last job on the project"}}})
+                "follow_up": {"type": "boolean", "description": "True only when this continues or answers the agent's last job on the project"}}})
         async def draft_job(a):
             if not self.may_build():
                 return _text("Not allowed: this device or account may not start agents.")
             agent = a.get("agent") if a.get("agent") in ids else ids[0]
             mine = a["target"] == "avatar"
-            self.draft = {"request": a["request"][:6000], "title": a["title"], "agent": agent, "new_thread": bool(a.get("new_thread")),
+            self.draft = {"request": a["request"][:6000], "title": a["title"], "agent": agent, "follow_up": bool(a.get("follow_up")),
                           "root": str(HERE if mine else self.project.root), "project": "the avatar app" if mine else self.project.label, "turn": self.turns}
             await self.show_draft()
             return _text("Drafted and on screen. Not sent. Say what it is and ask whether to send it.")

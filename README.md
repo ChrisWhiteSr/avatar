@@ -53,7 +53,7 @@ sign-ins in the regular CLI. No API key fallback is configured.
 With a Claude model selected, ask for a change: "have Claude fix the login page" for the current topic, or "have Astra make your
 glasses darker" for the avatar itself. It writes the job, shows it, and asks. Say yes or press Send, and it starts an agent in
 [T3 Code](https://t3.codes) through the `t3` command. When the agent finishes or has a question, the avatar tells you out loud. Your answer
-goes back the same way. Follow-up jobs continue the agent's last thread for that project. The page reloads itself after an agent changes it.
+goes back the same way. Each job gets its own thread in its project, and a follow-up continues it. Set `app_thread` to collect the jobs about the avatar itself in one thread. The page reloads itself after an agent changes it.
 
 These agents can change files and run commands, so:
 

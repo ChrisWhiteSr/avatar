@@ -201,30 +201,61 @@ class Jobs(unittest.IsolatedAsyncioTestCase):
             await send({})
             sent.assert_awaited_once()
 
-    async def test_job_from_start_to_report(self):
-        thread = {"status": "running", "latestRunId": "r1"}
-        calls = []
+    async def test_each_job_is_followed_on_its_own(self):
+        T, says, calls = {"status": "running", "activeRunId": "r1", "latestRunId": "r1"}, [], []
 
         async def t3(*args, text=None):
             calls.append((args, text))
-            return {"threadId": "t1", "thread": dict(thread), "messages": [{"role": "assistant", "text": "All done"}, {"role": "user", "text": "hi"}]}
+            if args[1] == "show":
+                return {"thread": dict(T), "messages": [{"role": "assistant", "runId": r, "text": t} for r, t in says]}
+            n = sum(a[1] in ("start", "send") for a, _ in calls)
+            return {"threadId": "t1", "runId": f"r{n}"}
 
         with patch.object(self.mod, "t3", t3):
             await self.b.send(self.draft)
             self.assertIn("--title=--fix", calls[0][0])
             self.assertIn(self.tmp.name, calls[0][1])
+            await self.b.send(dict(self.draft, title="Second", follow_up=True))
+            self.assertEqual(calls[-1][0][:3], ("thread", "send", "t1"))
+            T.update(latestRunId="r2")
+            says.append(("r1", "Working on it"))
             self.assertFalse(await self.b.check())
-            thread["status"] = "completed"
+            says.append(("r1", "First done"))
+            T.update(activeRunId="r2")
             self.assertTrue(await self.b.check())
             again = self.mod.Builders(self.CFG)  # survives a restart
-            self.assertIn("All done", again.news())
+            self.assertIn("First done", again.news())
             self.assertIsNone(again.news())
-            await again.send(self.draft)  # continues the same thread
-            self.assertEqual(calls[-1][0][:3], ("thread", "send", "t1"))
-            self.assertFalse(await again.check())  # still the earlier run, not a new result
-            thread.update(latestRunId="r2", waitingForInput=True)
+            says.append(("r2", "Which colour?"))
+            T.update(waitingForInput=True)
+            self.assertFalse(await again.check())
+            for j in again.jobs.values():
+                j["sent"] -= 60
             self.assertTrue(await again.check())
             self.assertIn("ask a question", again.news())
+
+    async def test_avatar_jobs_go_to_the_home_thread(self):
+        T, says, calls = {"status": "completed", "activeRunId": None, "latestRunId": "r9"}, [], []
+
+        async def t3(*args, text=None):
+            calls.append((args, text))
+            if args[1] == "show":
+                return {"thread": dict(T), "messages": [{"role": "assistant", "runId": r, "text": t} for r, t in says]}
+            return {"threadId": args[2], "runId": "r9"}
+
+        self.b.home = "home"
+        with patch.object(self.mod, "t3", t3):
+            await self.b.send(dict(self.draft, root=str(self.mod.HERE)))
+            self.assertEqual(calls[0][0][:3], ("thread", "send", "home"))
+            tag = next(iter(self.b.jobs))
+            says.append(("r9", f"Astra has it. [job {tag} still running]"))
+            self.assertFalse(await self.b.check())
+            T.update(latestRunId="r10")
+            says.append(("r10", "Something else entirely"))
+            self.assertFalse(await self.b.check())
+            says.append(("r11", f"Glasses are darker. [job {tag} done]"))
+            self.assertTrue(await self.b.check())
+            self.assertIn("Glasses are darker.\n", self.b.news())
 
 
 class Chunks(unittest.TestCase):

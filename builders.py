@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 import time
 from pathlib import Path
 
@@ -24,6 +25,10 @@ SELF = """
 This job is about the avatar app itself, which {user} is talking through right now. Read README.md first. Other agents may be working here too, so check git status and don't disturb changes you didn't make.
 Test on a spare copy (AVATAR_PORT and AVATAR_STATE set to other values), never on the live port. Commit your work locally. Don't push: the GitHub repo is public.
 The page reloads itself when files in web/ change. If you changed Python or config.yaml, run `systemctl --user restart avatar` once, as your very last step.
+"""
+HOME = """
+{user} asked for {agent} ({model}) to do this. If that isn't you, hand it to them with your delegate tool, so it shows up under this thread.
+If you end your turn before the job is finished, put [job {tag} still running] in your reply. When it is finished in a later turn, put [job {tag} done] in the reply that has the summary. Those marks are how the avatar knows when to speak up. If you finish it in this turn, leave them out.
 """
 
 
@@ -49,6 +54,7 @@ class Builders:
         b = cfg.get("builders") or {}
         self.user = cfg["user_name"]
         self.agents = {a["id"]: a for a in b.get("agents", [])}
+        self.home = b.get("app_thread")
         self.allow = set(b.get("allow", []))
         try:
             self.jobs = json.loads(STATE.read_text())
@@ -71,20 +77,25 @@ class Builders:
         tmp.replace(STATE)
 
     async def send(self, draft):
-        """Start a thread, or continue the last one this agent has for the project."""
+        """Put the job in T3 Code. Jobs about the avatar go to its home thread, if there is one. Others get a thread in their own project."""
         agent, root = self.agents[draft["agent"]], Path(draft["root"])
+        title, tag = draft["title"][:80], secrets.token_hex(3)
         message = BRIEF.format(request=draft["request"], user=self.user, root=root)
         if root == HERE:
             message += SELF.format(user=self.user)
         key = f"{agent['id']}:{root}"
         old = next((j for j in reversed(self.jobs.values()) if j["key"] == key), None)
-        run = None
-        if old and not draft.get("new_thread"):
-            thread = old["thread"]
-            run = (await t3("thread", "show", thread, "--messages", "1", "--json"))["thread"].get("latestRunId")
-            await t3("thread", "send", thread, "-", "--json", text=message)
-        else:
-            start = ("thread", "start", str(root), "-", f"--title={draft['title'][:80]}", "--provider", agent["provider"], "--model", agent["model"], "--json")
+        home = self.home if root == HERE else None
+        thread, r = home or (old["thread"] if old and draft.get("follow_up") else None), None
+        if thread:
+            text = message + (HOME.format(user=self.user, agent=agent["label"], model=agent["model"], tag=tag) if home else "")
+            try:
+                r = await t3("thread", "send", thread, "-", "--json", text=text)
+            except Refused as e:
+                log.warning("could not continue thread %s, starting a new one: %s", thread, e)
+                thread = home = None
+        if not r:
+            start = ("thread", "start", str(root), "-", f"--title={title}", "--provider", agent["provider"], "--model", agent["model"], "--json")
             try:
                 r = await t3(*start, text=message)
             except Refused as e:
@@ -92,37 +103,39 @@ class Builders:
                     raise
                 await t3("project", "add", str(root))  # T3 Code doesn't know this folder yet
                 r = await t3(*start, text=message)
-            thread = r.get("threadId") or r["thread"]["threadId"]
-        self.jobs.pop(thread, None)  # newest last
-        self.jobs[thread] = {"key": key, "thread": thread, "label": agent["label"], "project": draft["project"], "title": draft["title"][:80],
-                             "status": "running", "before": run, "sent": time.time(), "news": None}
+        self.jobs[tag] = {"key": key, "thread": r["threadId"], "run": r["runId"], "label": agent["label"], "project": draft["project"], "title": title,
+                          "status": "running", "sent": time.time(), "news": None}
         for t in [t for t, j in self.jobs.items() if j["status"] != "running" and j["news"] is None][:-20]:
             del self.jobs[t]
         self.save()
-        log.info("job sent to %s: %s", agent["id"], thread)
+        log.info("job %s sent to %s: %s", tag, agent["id"], r["threadId"])
 
     @staticmethod
-    async def look(job):
-        """Where a job stands: its state and the agent's last words."""
-        r = await t3("thread", "show", job["thread"], "--messages", "5", "--json")
+    async def look(tag, job):
+        """Where a job stands: its state and the agent's last words about it. Other work in the same thread is ignored."""
+        r = await t3("thread", "show", job["thread"], "--messages", "40", "--json")
         t = r["thread"]
-        said = [m["text"] for m in r["messages"] if m["role"] == "assistant" and m["text"].strip()]
-        if t.get("waitingForInput") or t.get("pendingRequestCount"):
-            state = "waiting"
-        elif t["status"] in BUSY or t.get("blockedOnThreadWait") or t.get("pendingBackgroundTasks"):
-            state = "running"
-        else:
-            state = t["status"]
-        # A follow-up takes a moment to start. Until then T3 still shows the run before it.
-        if state != "running" and job["before"] and t.get("latestRunId") == job["before"] and time.time() - job["sent"] < 60:
-            state = "running"
-        return state, said[-1] if said else ""
+        said = [m for m in r["messages"] if m["role"] == "assistant" and m["text"].strip()]
+        mine = [m["text"] for m in said if m["runId"] == job["run"]]
+        last = mine[-1] if mine else ""
+        handed_back = next((m["text"] for m in said if f"[job {tag} done]" in m["text"]), None)
+        if handed_back:
+            return "completed", handed_back.replace(f"[job {tag} done]", "").strip()
+        if t.get("activeRunId") == job["run"]:
+            # An answer takes a moment to arrive, so don't report the question it answers again
+            asking = (t.get("waitingForInput") or t.get("pendingRequestCount")) and time.time() - job["sent"] > 15
+            return "waiting" if asking else "running", last
+        if t.get("latestRunId") == job["run"] and t["status"] not in BUSY and not t.get("blockedOnThreadWait") and not t.get("pendingBackgroundTasks"):
+            return t["status"], last
+        if t.get("latestRunId") != job["run"] and last and f"[job {tag} still running]" not in last:
+            return "completed", last  # the thread has moved on to something else
+        return "running", last
 
     async def status(self):
         lines = []
-        for j in list(self.jobs.values())[-5:]:
+        for tag, j in list(self.jobs.items())[-5:]:
             try:
-                state, said = await self.look(j)
+                state, said = await self.look(tag, j)
                 lines.append(f"{j['label']} on {j['project']}, \"{j['title']}\": {state}. Latest message: {said[-900:] or 'nothing yet'}")
             except Exception as e:
                 lines.append(f"{j['label']} on {j['project']}: could not check ({e})")
@@ -131,13 +144,15 @@ class Builders:
     async def check(self):
         """Look at running jobs once. True when there is something new to tell."""
         fresh = False
-        for j in [j for j in self.jobs.values() if j["status"] == "running"]:
+        for tag, j in [(t, j) for t, j in self.jobs.items() if j["status"] == "running"]:
             try:
-                state, said = await self.look(j)
+                state, said = await self.look(tag, j)
             except Exception as e:
                 log.warning("could not check a job: %s", e)
                 continue
-            if state != "running" and self.jobs.get(j["thread"]) is j:
+            if f"[job {tag} still running]" in said:
+                continue
+            if state != "running":
                 j["status"], j["news"], fresh = state, said[-3000:], True
         if fresh:
             self.save()
