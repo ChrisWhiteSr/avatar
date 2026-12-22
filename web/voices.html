@@ -11,9 +11,10 @@ body{display:block;height:auto;min-height:100dvh;overflow:auto}
 main{display:block;max-width:40rem;margin:0 auto;padding:24px 16px;text-align:left;pointer-events:auto}
 h1{font-size:24px;margin:0 0 4px}
 main p{margin:0;padding:0;background:none;color:var(--dim)}
-ul{list-style:none;margin:20px 0;padding:0}
+h2{font-size:20px;margin:32px 0 4px}
+ul{list-style:none;margin:12px 0;padding:0}
 li{display:grid;grid-template-columns:1fr auto;gap:8px 12px;align-items:center;padding:14px 0;border-top:1px solid var(--line)}
-h2{font-size:18px;margin:0}
+h3{font-size:18px;margin:0}
 audio{grid-column:1/-1;width:100%;height:40px}
 button[aria-pressed=true]{background:var(--go);color:#20180a;border-color:transparent;font-weight:600}
 a{color:var(--go)}
@@ -22,26 +23,36 @@ a{color:var(--go)}
 <body>
 <main>
   <h1>Pick the Dude's voice</h1>
-  <p>Each one says the same lines. The one you choose is used the next time he loads in this browser.</p>
-  <ul id="list"></ul>
+  <p>Press play to compare. "Use this voice" switches him right away, also in the middle of a conversation.</p>
+  <div id="lists"></div>
   <p><a href="./?face=dude">Talk to him</a></p>
 </main>
 <script type="module">
-const { voices } = await (await fetch("config")).json();
-const list = document.getElementById("list"), KEY = "voice:dude";
-const mark = () => list.querySelectorAll("button").forEach((b) => {
-  const on = b.value === (localStorage.getItem(KEY) ?? "stock");
-  b.setAttribute("aria-pressed", on); b.textContent = on ? "In use" : "Use this voice";
-});
-for (const v of voices) {
-  const li = document.createElement("li"), text = document.createElement("div"), use = document.createElement("button"), audio = document.createElement("audio");
-  text.append(Object.assign(document.createElement("h2"), { textContent: v.label }), Object.assign(document.createElement("p"), { textContent: v.note }));
-  Object.assign(use, { type: "button", value: v.id, onclick() { localStorage.setItem(KEY, v.id); mark(); } });
-  use.setAttribute("aria-describedby", text.id = `v-${v.id}`);
-  Object.assign(audio, { controls: true, preload: "none", src: `voices/${v.id}.mp3` });
-  audio.onplay = () => list.querySelectorAll("audio").forEach((a) => a !== audio && a.pause());
-  li.append(text, use, audio); list.append(li);
+const { voices, voiceModels, designedVoices, faces } = await (await fetch("config")).json();
+const lists = document.getElementById("lists"), dude = faces.find((f) => f.id === "dude");
+const el = (tag, props) => Object.assign(document.createElement(tag), props);
+const get = (k, usual) => localStorage.getItem(k) ?? usual;
+const inUse = (b) => (b.dataset.model ? get("voiceModel", "kokoro") !== "kokoro" : get("voiceModel", "kokoro") === "kokoro") && b.value === get(b.dataset.key, b.dataset.usual);
+const mark = () => lists.querySelectorAll("button").forEach((b) => { const on = inUse(b); b.setAttribute("aria-pressed", on); b.textContent = on ? "In use" : "Use this voice"; });
+function group(title, note, items, folder, key, usual, model) {
+  if (!items.length) return;
+  const ul = el("ul", {});
+  for (const v of items) {
+    const li = el("li", {}), text = el("div", { id: `v-${v.id}` }), use = el("button", { type: "button", value: v.id });
+    text.append(el("h3", { textContent: v.label }), el("p", { textContent: v.note }));
+    Object.assign(use.dataset, { key, usual, model });
+    use.onclick = () => { localStorage.setItem(key, v.id); localStorage.setItem("voiceModel", model || "kokoro"); mark(); };
+    use.setAttribute("aria-describedby", text.id);
+    const audio = el("audio", { controls: true, preload: "none", src: `voices/${folder}${v.id}.mp3` });
+    audio.setAttribute("aria-label", `${v.label} sample`);
+    audio.onplay = () => document.querySelectorAll("audio").forEach((a) => a !== audio && a.pause());
+    li.append(text, use, audio); ul.append(li);
+  }
+  lists.append(el("h2", { textContent: title }), el("p", { textContent: note }), ul);
 }
+const qwen = voiceModels.find((m) => m.id === "qwen");
+if (qwen) group("Qwen3-TTS", "The new voice model. All invented from a description, no real person was copied.", designedVoices.filter((v) => v.face === "dude"), "qwen/", "designed:dude", dude?.designed ?? "dude", "qwen");
+group("Kokoro", "The quick standard voice model.", voices, "", "voice:dude", "stock", "");
 mark();
 </script>
 </body>

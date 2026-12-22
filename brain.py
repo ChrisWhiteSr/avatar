@@ -95,7 +95,22 @@ def _text(s):
     return {"content": [{"type": "text", "text": s}]}
 
 
+LOOKS = "On the screen {user} sees you as {look}. That is what you look and sound like in this conversation. Don't bring it up unless asked.\n\n"
+
+
 class Brain:
+    look = ""  # the face on the page, in words
+
+    def set_look(self, look):
+        """The user picked another face."""
+        if look != self.look:
+            self.look = look
+            if look:
+                self.notes.append(f"[From the app: your face was changed. On the screen you are now {look}.]")
+
+    def looks(self):
+        return LOOKS.format(user=self.cfg["user_name"], look=self.look) if self.look else ""
+
     def __init__(self, cfg, projects):
         self.cfg = cfg
         self.hot = list(projects) if isinstance(projects, (list, tuple)) else [projects]
@@ -322,7 +337,7 @@ class Brain:
         self.web = bool(self.cfg.get("web_search"))
         if self.web:
             style += WEB.format(user=self.cfg["user_name"])
-        style += HOT.format(user=self.cfg["user_name"])
+        style += self.looks() + HOT.format(user=self.cfg["user_name"])
         self.private = await self.introductions()
         system = style + INSTRUCTIONS + self.private
         # The prompt is too long for a command-line argument on some systems, so pass it as a file.

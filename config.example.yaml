@@ -26,12 +26,13 @@ user_name: Friend         # what it calls you
 projects:
   - {id: avatar, label: This avatar, path: ~/Code/avatar}
 
-# voice is for Kokoro (https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md), designed for the other voice models
+# voice is for Kokoro (https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md), designed for the other voice models.
+# look tells the avatar what it looks like
 faces:
-  - {id: brunette, label: Woman 1, file: brunette.glb, body: F, voice: af_heart, designed: willow}
-  - {id: avaturn, label: Woman 2, file: avaturn.glb, body: F, voice: af_bella, designed: june}
-  - {id: avatarsdk, label: Man, file: avatarsdk.glb, body: M, voice: am_michael, designed: sam}
-  - {id: dude, label: The Dude, file: dude.zip, kind: splat, voice: am_michael, designed: dude}
+  - {id: brunette, label: Woman 1, file: brunette.glb, body: F, voice: af_heart, designed: willow, look: "a woman with dark hair in low pigtails, black glasses and a grey-blue uniform top"}
+  - {id: avaturn, label: Woman 2, file: avaturn.glb, body: F, voice: af_bella, designed: june, look: "a woman with long wavy auburn hair, in a grey suit jacket and white shirt"}
+  - {id: avatarsdk, label: Man, file: avatarsdk.glb, body: M, voice: am_michael, designed: sam, look: "a young man with short sandy hair and a trimmed beard, in a turquoise sweater"}
+  - {id: dude, label: The Dude, file: dude.zip, kind: splat, voice: am_michael, designed: dude, look: "a man of about fifty with shoulder-length sandy hair and a greying goatee, in a cream robe, laid back"}
 
 # Recipes for the Dude, picked at /voices.html. blend averages Kokoro voices (repeat a name to weight it),
 # pitch below 1 is deeper, grit adds gravel. After a change: .venv/bin/python scripts/voice_samples.py, then restart.
@@ -54,8 +55,13 @@ designed_voices:
   - {id: willow, label: Willow, note: "Woman, warm and relaxed"}
   - {id: june, label: June, note: "Woman, bright and lively"}
   - {id: sam, label: Sam, note: "Man, calm and clear"}
-  - {id: dude, label: The Dude, note: "Man, deep and laid back"}
-  - {id: dude-gravel, label: Old gravel, note: "Man, low and raspy"}
+  # face: dude puts a voice on the page with the samples, /voices.html
+  - {id: dude, label: The Dude, face: dude, note: "The usual one. Deep and laid back"}
+  - {id: dude-gravel, label: Old gravel, face: dude, note: "Low and raspy"}
+  - {id: redwood, label: Redwood, face: dude, note: "Very deep, warm and round, with a light rasp"}
+  - {id: driftwood, label: Driftwood, face: dude, note: "Deep and gravelly, weathered, dry"}
+  - {id: canyon, label: Canyon, face: dude, note: "The lowest. Smooth, calm, late-night radio"}
+  - {id: saltwater, label: Saltwater, face: dude, note: "Deep and chesty, with a smile and more life in it"}
 
 # Coding agents the avatar can hand jobs to, through the t3 command (T3 Code). Every job needs a yes from you first.
 # These agents can change files and run commands. allow lists the Tailscale logins that may use this; the computer it runs on always may.

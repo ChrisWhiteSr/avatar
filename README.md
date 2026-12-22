@@ -202,7 +202,11 @@ Microphone trouble: `journalctl --user -u avatar | grep " mic "` shows which mic
 ## The Dude (photo-real head)
 
 Pick him under Face in the settings menu, or open `/?face=dude`. Pick his voice at `/voices.html` (remembered per browser).
-The voices are recipes in `config.yaml`. After changing one, run `.venv/bin/python scripts/voice_samples.py` and restart.
+"Hear the Dude's voices" in the settings menu opens that page too. A choice there takes effect at once.
+The Kokoro voices are recipes in `config.yaml`. After changing one, run `.venv/bin/python scripts/voice_samples.py` and restart.
+The Qwen3-TTS voices are invented from the descriptions in `scripts/design_voices.py`, which describe a mood and never a real person or a film character.
+After adding one (see [SPEECH.md](SPEECH.md)), run `.venv/bin/python scripts/voice_samples.py qwen`.
+`look` under faces in `config.yaml` tells the avatar what it looks like, so it knows whether it is a man or a woman.
 `web/splat-head.js` plays the voice and moves his face. `web/heads/dude.zip` is the head, built from `portraits/a.png`
 with [LAM](https://github.com/aigc3d/LAM) on an NVIDIA graphics card, using `head-builder/build_head.py`. It needs about 4 GB of GPU memory and 90 seconds.
 

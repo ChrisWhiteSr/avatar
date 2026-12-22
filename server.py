@@ -127,7 +127,7 @@ def open_projects(ids, owner):
     return found, problems
 
 
-async def get_brain(pid, hot, fresh=False):
+async def get_brain(pid, hot, fresh=False, look=""):
     """hot is what should be open: a list of projects."""
     async with brains_lock:
         if fresh and pid in brains:
@@ -138,12 +138,14 @@ async def get_brain(pid, hot, fresh=False):
             model = pid[1]
             backend = SubscriptionBrain if "/" in model else Brain
             b = backend(dict(CFG, model=model), hot)
+            b.look = look
             b.builders, b.notify = builders, show_job
             b.may_build = lambda: bool(current and current.may_build)
             b.transcript = transcripts.Transcript(transcripts.home(b.known), model, CFG["user_name"], CFG["name"])
             b.health = lambda: health.report(speech, current.engine if current else "kokoro", current.engine_note if current else "")
             await b.start()
             brains[pid] = b
+        brains[pid].set_look(look)
         brains[pid] = brains.pop(pid)  # now the latest used
         return brains[pid]
 
@@ -160,6 +162,7 @@ class Talk:
         self.choice = 0  # counts changes to hot, so a slow one can't undo a later one
         self.owner = builders.owner(ws.headers)
         self.model = CFG["model"]
+        self.look = ""  # what the face on the page looks like
         self.voice = next(iter(FACES.values()))["voice"]  # for Kokoro
         self.engine, self.designed = "kokoro", None  # another voice model, and the voice it speaks with
         self.engine_note = ""
@@ -250,7 +253,7 @@ class Talk:
         voice = asyncio.create_task(self._voice(turn, queue, t0, times))
         chunks = Chunker()
         try:
-            brain = await get_brain(pid, self.hot)
+            brain = await get_brain(pid, self.hot, look=self.look)
             notes = list(brain.notes)
             if notes:
                 text = "\n".join([*notes, text])
@@ -434,10 +437,12 @@ class Talk:
                 return await self.send(type="error", text=f"Choose up to {LIMIT} projects.")
             if m.get("face") in FACES:
                 face = FACES[m["face"]]
+                self.look = face.get("look", "")
                 self.voice = VOICES.get(m.get("voice")) or face["voice"]
                 self.designed = m["designed"] if m.get("designed") in DESIGNED else face.get("designed", next(iter(DESIGNED), None))
             self.engine = m["speech"] if m.get("speech") in VOICE_MODELS else "kokoro"
             self.engine_note = ""
+            log.info("face %s, voice model %s, voice %s", m.get("face"), self.engine, self.designed if self.engine != "kokoro" else m.get("voice") or "usual")
             if self.engine != "kokoro":
                 self.spawn(self.load_voice(self.scope))
             code = projects()
@@ -517,7 +522,7 @@ class Talk:
 
     async def warm(self, turn, pid, fresh, problems=()):
         try:
-            brain = await get_brain(pid, self.hot, fresh)
+            brain = await get_brain(pid, self.hot, fresh, self.look)
             if turn != self.turn:
                 return
             await self.show_hot(problems)

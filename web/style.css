@@ -60,3 +60,4 @@ header{position:fixed;top:calc(10px + env(safe-area-inset-top));right:12px;z-ind
 #talksBody section p{margin:0 0 20px;white-space:pre-wrap;overflow-wrap:anywhere}
 #voiceNote{width:fit-content;margin:0 auto 8px;padding:4px 12px;border-radius:8px;background:var(--panel);text-align:center;font-size:14px;color:var(--go)}
 #voiceNote[hidden]{display:none}
+#hearVoices{display:block;margin:-4px 0 14px;padding:8px 0;color:var(--go)}

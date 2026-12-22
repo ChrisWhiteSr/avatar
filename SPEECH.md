@@ -89,5 +89,5 @@ set "HF_HUB_CACHE=%CD%\models"
 ```
 
 Keep transformers at 5.15.1: Qwen3-TTS fails to load with 5.24. The worker offers the larger models when it finds `voices/voices.json`.
-To invent other voices, edit and run `scripts/design_voices.py` there (it also needs Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign), copy the takes you
-like into `voices/`, and list them under `designed_voices` in `config.yaml`.
+To invent other voices, edit and run `scripts/design_voices.py` there (it also needs Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign; with `CUDA_VISIBLE_DEVICES=-1` it runs on the processor, about a minute for each take), copy the takes you
+like into `voices/`, add their words to `voices/voices.json`, and list them under `designed_voices` in `config.yaml`.

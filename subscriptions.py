@@ -59,7 +59,7 @@ class SubscriptionBrain(Brain):
             hot = list(self.hot)
             text = await self.introductions()
             if hot == self.hot:  # else it changed meanwhile, so start again
-                self.prompt, self.told = self.style + text, {p.id for p in hot}
+                self.prompt, self.told = self.style + self.looks() + text, {p.id for p in hot}
                 return
 
     async def ask(self, text, valid):

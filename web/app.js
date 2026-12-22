@@ -311,6 +311,12 @@ function syncVoice() {
   };
 }
 syncVoice();
+// A voice picked on the page with the samples, in another tab, is used from the next sentence on
+addEventListener("storage", (e) => {
+  if (e.key !== "voiceModel" && !/^(voice|designed):/.test(e.key ?? "")) return;
+  if (cfg.voiceModels?.some((m) => m.id === localStorage.getItem("voiceModel"))) $("speech").value = localStorage.getItem("voiceModel");
+  syncVoice(); setup();
+});
 
 $("mic").onclick = () => { micOn ? stopMic() : startMic(); };
 $("form").onsubmit = (e) => {

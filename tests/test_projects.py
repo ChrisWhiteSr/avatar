@@ -410,6 +410,17 @@ class Server(Base):
             await self.server.drive_gone()
         self.assertEqual([p.id for p in self.server.brains[t.session].hot], ["a"])
 
+    async def test_it_knows_its_face(self):
+        t = await self.talk()
+        with patch.object(self.server, "FACES", {"x": {"voice": "v", "look": "a man in a robe"}, "y": {"voice": "v", "look": "a woman in a suit"}}):
+            await t.tell(type="setup", hot=["a"], face="x")
+            b = self.server.brains[t.session]
+            self.assertIn("a man in a robe", Path(b.prompt_file).read_text())
+            self.assertEqual(b.notes, [])
+            await t.tell(type="setup", hot=["a"], face="y")
+            self.assertIs(self.server.brains[t.session], b)
+            self.assertIn("you are now a woman in a suit", b.notes[0])
+
     async def test_nothing_hot_then_something(self):
         t = await self.talk()
         await t.tell(type="setup", hot=[])
