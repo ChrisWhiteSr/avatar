@@ -197,6 +197,8 @@ Needs Linux, Python 3.12 with uv, Node, Chrome or Edge, and the Claude Code sign
     tailscale serve --bg --https=9504 http://127.0.0.1:8996    # optional: reach it from your other devices
 
 Browsers only allow the microphone on `https` or `localhost`.
+While it listens, the page keeps the screen on, where the browser allows that. After you lock and unlock a phone it brings back the sound,
+the microphone and the connection by itself. If the phone insists on a touch first, it says so.
 
 ## Test
 
@@ -215,6 +217,7 @@ Test against a second copy (`AVATAR_PORT=8997 AVATAR_STATE=/tmp/jobs.json AVATAR
     PLAYWRIGHT=<path to playwright-core> node tests/transcripts.cjs <url> <screenshot dir>
     PLAYWRIGHT=<path to playwright-core> node tests/voice.cjs <url> <screenshot dir>
     PLAYWRIGHT=<path to playwright-core> node tests/typing.cjs <url>    # every key, with every face
+    PLAYWRIGHT=<path to playwright-core> node tests/phone.cjs <url>     # locking and unlocking a phone, acted out
     PLAYWRIGHT=<path to playwright-core> node tests/voice_models.cjs <url> <screenshot dir> [face] [down]    # down: with speech_url pointing nowhere
     PLAYWRIGHT=<path to playwright-core> node tests/jobs.cjs <url> <folder>    # starts a real agent. Its default topic must be a throwaway folder: see the file
 

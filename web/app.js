@@ -62,23 +62,25 @@ async function loadFace(id, head = window.head) {
 }
 
 // ---------- server ----------
+let retryTimer, lastMessage = 0;
 function connect() {
+  clearTimeout(retryTimer);
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
   ws.onopen = async () => { retry = 500; turn = ignoreBefore = -1; if (!(await updated())) setup(); };
   ws.onclose = () => {
     ready = false; hush(); $("text").disabled = true;
     if (replaced) return;
     status("Disconnected. Reconnecting");
-    setTimeout(connect, retry); retry = Math.min(retry * 2, 8000);
+    retryTimer = setTimeout(connect, retry); retry = Math.min(retry * 2, 8000);
   };
-  ws.onmessage = (e) => handle(JSON.parse(e.data));
+  ws.onmessage = (e) => { lastMessage = performance.now(); handle(JSON.parse(e.data)); };
 }
 
 // An agent may have changed this page. Pick that up, and carry on listening if the microphone was on.
 async function updated() {
   const now = await fetch("config").then((r) => r.json()).catch(() => cfg);
   if (now.version === cfg.version) return false;
-  sessionStorage.setItem("listen", micOn ? "1" : "");
+  sessionStorage.setItem("listen", wantMic ? "1" : "");
   location.reload();
   return true;
 }
@@ -193,7 +195,7 @@ function hush() {
 
 // Two voices on the speakers: is that the user, or the microphone hearing an avatar? Turn the avatars
 // down. Their own sound goes away with that, a person's doesn't.
-let duckedAt = 0, voiceFor = 0, lastFrame = 0;
+let duckedAt = 0, voiceFor = 0, frameAt = 0;
 function duck(on) {
   if (on === Boolean(duckedAt)) return;
   duckedAt = on ? performance.now() : 0;
@@ -201,8 +203,8 @@ function duck(on) {
   for (const h of [head, partner]) h?.setMixerGain(on ? 0.05 : 1, null, on ? 0.05 : 0.2);
 }
 function stillTalking(p) {
-  const now = performance.now(), gap = Math.min(100, now - lastFrame);
-  lastFrame = now;
+  const now = performance.now(), gap = Math.min(100, now - frameAt);
+  frameAt = now;
   if (!duckedAt || now - duckedAt < 350) return; // the room and the detector need a moment
   voiceFor = p > 0.6 ? voiceFor + gap : 0;
   if (voiceFor > 300) { interrupt(); duck(false); }
@@ -215,7 +217,7 @@ function interrupt() {
 }
 
 // ---------- microphone ----------
-let micBusy = false, source = null, stream = null, meter = null, micName = "", micSince = 0, heardAny = false, peak = 0, topProb = 0;
+let micBusy = false, wantMic = false, lastFrame = 0, shownAt = 0, source = null, stream = null, meter = null, micName = "", micSince = 0, heardAny = false, peak = 0, topProb = 0;
 const report = (event, extra = {}) => send({ type: "mic", event, ...extra });
 
 const MIC_ERRORS = {
@@ -260,7 +262,7 @@ setInterval(() => {
   $("level").value = Math.min(1, Math.sqrt(loud) * 2);
 }, 80);
 const micSilent = () => micOn && !heardAny && performance.now() - micSince > 6000;
-setInterval(() => { if (micOn) { report("level", { peak: +peak.toFixed(4), speech: +topProb.toFixed(2), audio: head.audioCtx.state }); peak = topProb = 0; } }, 10000);
+setInterval(() => { if (micOn) { report("level", { peak: +peak.toFixed(4), speech: +topProb.toFixed(2), audio: head.audioCtx.state }); peak = topProb = 0; keepAwake(); } }, 10000);
 
 async function startMic() {
   if (replaced || micBusy) return;
@@ -270,13 +272,17 @@ async function startMic() {
     stream = await openMic();
     if (replaced) return;
     micName = stream.getAudioTracks()[0].label || "the microphone";
-    stream.getAudioTracks()[0].onended = () => { if (micOn) { stopMic(); notice(`${micName} was disconnected.`); report("ended"); } };
+    stream.getAudioTracks()[0].onended = () => {
+      if (!micOn) return;
+      if (document.hidden || performance.now() - shownAt < 3000) { stopMic(); wake(); return; } // the phone was locked, not unplugged
+      wantMic = false; stopMic(); notice(`${micName} was disconnected.`); report("ended");
+    };
     if (!vad) {
       vad = await window.vad.MicVAD.new({
         model: "v5", baseAssetPath: "vendor/vad/", onnxWASMBasePath: new URL("vendor/vad/", location.href).href,
         audioContext: head.audioCtx, startOnLoad: false, redemptionMs: 650, minSpeechMs: 250, preSpeechPadMs: 300,
         getStream: async () => stream, resumeStream: async () => stream,
-        onFrameProcessed: (p) => { topProb = Math.max(topProb, p.isSpeech); if (p.isSpeech > 0.5) voiceAt = performance.now(); if (duo) stillTalking(p.isSpeech); },
+        onFrameProcessed: (p) => { lastFrame = performance.now(); topProb = Math.max(topProb, p.isSpeech); if (p.isSpeech > 0.5) voiceAt = performance.now(); if (duo) stillTalking(p.isSpeech); },
         onSpeechRealStart: () => { if ($("barge").checked) duo ? speaking() && duck(true) : interrupt(); },
         onVADMisfire: () => duck(false),
         onSpeechEnd: (a) => {
@@ -295,7 +301,7 @@ async function startMic() {
     if (stream.getAudioTracks()[0].readyState === "ended") throw new Error("Microphone disconnected during startup");
     if (!vad.listening) throw new Error(vad.errored || "speech detection did not start");
     watchLevel();
-    micOn = true; $("said").textContent = "";
+    micOn = wantMic = true; $("said").textContent = ""; keepAwake();
     $("mic").textContent = "Mute"; $("mic").setAttribute("aria-pressed", "true");
     report("on", { name: micName, audio: head.audioCtx.state, rate: head.audioCtx.sampleRate });
     await listMics().catch((e) => console.warn("device list", e));
@@ -311,7 +317,7 @@ async function startMic() {
   }
 }
 async function stopMic() {
-  micOn = false; $("mic").textContent = "Start talking"; $("mic").setAttribute("aria-pressed", "false");
+  micOn = false; keepAwake(); $("mic").textContent = "Start talking"; $("mic").setAttribute("aria-pressed", "false");
   micBusy = $("mics").disabled = $("mic").disabled = true;
   const old = stream;
   stream = null;
@@ -323,6 +329,63 @@ async function stopMic() {
   micBusy = $("mics").disabled = $("mic").disabled = replaced;
 }
 $("mics").onchange = async () => { localStorage.setItem("mic", $("mics").value); if (micOn) { await stopMic(); await startMic(); } };
+
+// ---------- a phone that goes dark ----------
+// Keep the screen on while listening. Browsers drop the lock whenever the page is hidden, and may refuse it.
+let screenLock = null, lockAsked = false;
+async function keepAwake() {
+  if (!micOn || document.hidden) { screenLock?.release().catch(() => {}); screenLock = null; return; }
+  if (lockAsked || (screenLock && !screenLock.released) || !navigator.wakeLock) return;
+  lockAsked = true;
+  try { screenLock = await navigator.wakeLock.request("screen"); } catch { /* no lock, for instance on low battery */ }
+  lockAsked = false;
+  if (!micOn) keepAwake();
+}
+
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+// Locking a phone can stop the sound, the microphone and the connection, each on its own. Bring back what stopped.
+let waking = false;
+async function wake() {
+  if (document.hidden || replaced || waking || !head) return;
+  waking = true;
+  try {
+    keepAwake();
+    checkConnection();
+    const running = () => head.audioCtx.state === "running";
+    const resume = () => Promise.race([head.audioCtx.resume().catch(() => {}), pause(1000)]);
+    if (!running()) await resume();
+    if (!wantMic) return;
+    if (!running()) { // some phones only allow sound again after a touch
+      notice("Tap the screen to carry on.");
+      addEventListener("pointerup", async (e) => { if (e.target.closest("#mic")) return; await resume(); if (running()) { notice(""); wake(); } }, { once: true });
+      return;
+    }
+    const since = performance.now();
+    if (micOn) await pause(1200);
+    for (let i = 0; i < 3 && wantMic && !document.hidden; i++) {
+      const track = stream?.getAudioTracks()[0];
+      if (micOn && track?.readyState === "live" && !track.muted && lastFrame > since) return;
+      while (micBusy) await pause(50);
+      await stopMic();
+      await startMic();
+      report("recovered", { try: i + 1, on: micOn });
+      await pause(1200);
+    }
+  } finally { waking = false; }
+}
+// After a long sleep the connection can look open and be dead.
+async function checkConnection() {
+  if (ws?.readyState === 3) return connect();
+  if (ws?.readyState !== 1) return;
+  const old = ws, asked = performance.now();
+  send({ type: "ping" });
+  await pause(4000);
+  if (ws !== old || old.readyState !== 1 || lastMessage > asked || document.hidden) return;
+  old.onclose = old.onmessage = null;
+  old.close();
+  ready = false; hush(); $("text").disabled = true;
+  connect();
+}
 
 // ---------- controls ----------
 // The Dude's renderer moves its camera with W, A, S and D, and would swallow them while you type
@@ -393,7 +456,7 @@ addEventListener("storage", (e) => {
   syncVoice(); setup();
 });
 
-$("mic").onclick = () => { micOn ? stopMic() : startMic(); };
+$("mic").onclick = () => { wantMic = !micOn; micOn ? stopMic() : startMic(); };
 $("form").onsubmit = (e) => {
   e.preventDefault(); head.audioCtx.resume();
   const text = $("text").value.trim();
@@ -447,8 +510,11 @@ async function openTalk(t) {
 $("past").onclick = () => { $("settings").hidePopover(); $("talks").showModal(); listTalks(); };
 $("talksBack").onclick = listTalks;
 $("talksClose").onclick = () => $("talks").close();
-// TalkingHead.stop suspends the shared microphone and audio clock.
-if (!duo) document.addEventListener("visibilitychange", () => document.hidden && !speaking() ? head?.stop() : head?.start());
+document.addEventListener("visibilitychange", () => {
+  // TalkingHead.stop also stops the sound, and with two faces this page may be covered while both carry on
+  if (document.hidden) { keepAwake(); if (!duo && !speaking()) head?.stop(); }
+  else { shownAt = performance.now(); head?.start(); wake(); }
+});
 
 const kind = () => cfg.faces.find((f) => f.id === $("faces").value).kind;
 const faceKind = kind();

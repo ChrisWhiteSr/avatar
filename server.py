@@ -550,6 +550,8 @@ class Talk:
                 await self.send(type="ignored")
         elif kind == "text" and m.get("text", "").strip():
             await self.begin(m["text"].strip()[:4000])
+        elif kind == "ping":  # is anyone there? Asked after a phone wakes up
+            await self.send(type="pong")
         elif kind == "interrupt":
             self.epoch = m.get("epoch", 0)
             self.finish_floor(str(m.get("heard", ""))[:12000])
