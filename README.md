@@ -77,6 +77,19 @@ Measured on an RTX 3060. Only one of the larger models is loaded at a time. Pick
 Until it is ready, or if it fails, Kokoro speaks and the page says why. Their voices, in `voices/`, were invented by Qwen's VoiceDesign from
 the descriptions in `scripts/design_voices.py`. No real person was copied.
 
+## Web search
+
+With a Claude model selected, ask about something current: "what's the newest version of Node?" It says it will look, searches, and answers with its source.
+It uses the search built into the Claude plan, so there is no key and no separate bill. Set `web_search: false` in `config.yaml` to turn it off.
+
+- It only reads search results. It cannot open pages, sign in or fill in forms
+- What it finds is treated as information. It cannot draft a job in the same answer as a search, and jobs still need your yes
+- Only your own question can set off a search, at most three each
+- Each query is checked first. Addresses, paths, keys and runs of five or more words from your project's documents are refused unless you said them. The check cannot catch a paraphrase, so the model is also told to keep queries general. Every query is in the log: `journalctl --user -u avatar | grep "web search"`
+
+ChatGPT and Google models do not have it yet: they run in closed boxes that answer in one go. Both CLIs have a search of their own, which would need switching on
+in `subscriptions.py`, but it runs on their side, so the query check above could not be applied.
+
 ## Get things built by talking
 
 With a Claude model selected, ask for a change: "have Claude fix the login page" for the current topic, or "have Astra make your
@@ -120,6 +133,7 @@ Test against a second copy (`AVATAR_PORT=8997 AVATAR_STATE=/tmp/jobs.json AVATAR
     PLAYWRIGHT=<path to playwright-core> node tests/dude.cjs "<url>/?face=dude" <screenshot dir>
     PLAYWRIGHT=<path to playwright-core> node tests/transcripts.cjs <url> <screenshot dir>
     PLAYWRIGHT=<path to playwright-core> node tests/voice.cjs <url> <screenshot dir>
+    PLAYWRIGHT=<path to playwright-core> node tests/typing.cjs <url>    # every key, with every face
     PLAYWRIGHT=<path to playwright-core> node tests/voice_models.cjs <url> <screenshot dir> [face] [down]    # down: with speech_url pointing nowhere
     PLAYWRIGHT=<path to playwright-core> node tests/jobs.cjs <url> <folder>    # starts a real agent. Its default topic must be a throwaway folder: see the file
 

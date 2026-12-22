@@ -17,6 +17,7 @@ models:
   - {id: google/gemini-4-hydrogen-low, label: Gemini Hydrogen}
 whisper_model: base.en        # small.en is more accurate but adds almost a second
 # speech_url: http://speech-worker:18792  # optional tailnet worker, see SPEECH.md
+web_search: true          # Claude models only. Uses the Claude plan's own search, no key
 name: Ava
 user_name: Friend         # what it calls you
 

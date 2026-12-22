@@ -218,6 +218,7 @@ class Talk:
                 if is_current and not asked:
                     asked = True
                     brain.user_turn = not news
+                    brain.asked = "" if news else question
                     brain.turns += not news
                     if not news:
                         brain.transcript.question(question)

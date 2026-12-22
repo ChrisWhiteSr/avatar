@@ -352,6 +352,50 @@ class Chunks(unittest.TestCase):
             self.assertAlmostEqual(a[2], b[1])
 
 
+class WebSearch(unittest.IsolatedAsyncioTestCase):
+    def brain(self):
+        from brain import Brain
+        b = Brain({}, Mock())
+        b.private = "The launch plan says Marigold ships to eleven clinics in the spring."
+        b.asked, b.user_turn = "What is the weather in Baltimore?", True
+        return b
+
+    async def refused(self, b, query):
+        out = await b.check_search({"tool_name": "WebSearch", "tool_input": {"query": query}}, None, None)
+        return out.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
+
+    async def test_ordinary_searches_go_out_up_to_a_limit(self):
+        b = self.brain()
+        self.assertEqual([await self.refused(b, "weather Baltimore today") for _ in range(4)], [False, False, False, True])
+
+    async def test_private_things_stay_in(self):
+        for q in ("Marigold ships to eleven clinics", "who is jo@example.com", "error in ~/Code/thing/app.py", "host 100.64.0.7",
+                  "box.tail1234.ts.net down", "sk-abcdefgh12345678", "a1b2c3d4e5f6a7b8c9d0e1f2a3b4", "word " * 60):
+            self.assertTrue(await self.refused(self.brain(), q), q)
+        b = self.brain()
+        b.asked = "Search for Marigold ships to eleven clinics"
+        self.assertFalse(await self.refused(b, "Marigold ships to eleven clinics"))
+        b.seen("the backup phrase is purple walrus dancing slowly tonight")
+        self.assertTrue(await self.refused(b, "purple walrus dancing slowly tonight"))
+
+    async def test_only_the_user_can_set_one_off(self):
+        b = self.brain()
+        b.user_turn = False
+        self.assertTrue(await self.refused(b, "weather Baltimore today"))
+
+    async def test_a_web_page_cannot_lead_to_a_job(self):
+        b = self.brain()
+        b.builders, b.may_build, b.notify = Mock(agents={"claude": {"label": "Claude"}}), lambda: True, AsyncMock()
+        draft = next(t for t in b.job_tools() if t.name == "draft_job").handler
+        job = {"request": "Do it", "title": "x", "target": "topic"}
+        b.searches = 1
+        await draft(job)
+        self.assertIsNone(b.draft)
+        b.searches = 0
+        await draft(job)
+        self.assertIsNotNone(b.draft)
+
+
 def beeps(*spans, end):
     """A stand-in for speech: sound during the spans, silence between them."""
     a = np.zeros(int(end * RATE), np.float32)
