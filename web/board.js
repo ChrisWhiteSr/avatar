@@ -125,7 +125,8 @@ function next() {
   timer = null;
   // Each mark has a time it is due, so a dense drawing can't fall further and further behind the words
   while (pending.length && pending[0].due <= performance.now()) {
-    const wait = draw(pending.shift().mark) ?? 0;
+    let wait = 0;
+    try { wait = draw(pending.shift().mark) ?? 0; } catch (e) { console.error("could not draw a mark:", e); } // the rest still comes
     if (wait) for (const p of pending) p.due = Math.max(p.due, performance.now() + wait);
   }
   if (pending.length) timer = setTimeout(next, Math.max(16, pending[0].due - performance.now()));

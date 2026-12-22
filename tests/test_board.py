@@ -58,6 +58,17 @@ class Marks(unittest.TestCase):
         self.assertIsNotNone(shape("poly fill-yellow thick " + full))
         self.assertIsNone(shape(f"poly {full} 1 1"))
 
+    def test_style_words_after_the_coordinates(self):
+        for mark, item in {
+                "circle 250 220 14 fill-gray": ["circle", 250, 220, 14, "", {"fill": "gray"}],
+                "circle 60 220 45 Sun fill-yellow": ["circle", 60, 220, 45, "Sun", {"fill": "yellow"}],
+                "circle red 60 220 45 fill-blue thick | Red Sun": ["circle", 60, 220, 45, "Red Sun", {"stroke": "red", "fill": "blue", "width": "thick"}],
+                "blob 1 1 50 1 25 40 fill-green | Red leaf": ["blob", [1, 1, 50, 1, 25, 40], "Red leaf", {"fill": "green"}],
+                "text 40 40 red": ["text", 40, 40, "red"], "text 40 40 A thin line": ["text", 40, 40, "A thin line"]}.items():
+            self.assertEqual(shape(mark), item)
+        for invalid in ("text 40 40 fill-red", "line 1 1 9 9 | Label", "blob 1 1 50 1 25 40 leaf fill-green"):
+            self.assertIsNone(shape(invalid), invalid)
+
     def test_malformed_outlines_and_styles(self):
         for invalid in ("curve 1 1", "curve 5 5 5 5", "poly 1 1 2", "shape 1 1 2 2", "shape 1 1 1 1 2 2", "blob 1 1 2 2 3 441", "poly 1 1 -2 3", "poly 1 1 2e2 3",
                         "poly 1 1 2 3 | label", "poly 1,1 2,3", "shape 1 1 9 1 5 5 Roof", "shape 1 1 9 1 5 5 | " + "Z" * 41, "shape M0 0 L 1 1 2 2",

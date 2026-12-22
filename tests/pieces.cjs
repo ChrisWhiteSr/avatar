@@ -10,7 +10,7 @@ const zoom = (kind, label) => ["zoom", { kind, name: kind, label }, ""];
 async function check(browser, face) {
   const p = await browser.newPage({ viewport: desktop }), errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
-  p.on("console", (m) => { if (m.text().includes("pieces are not available")) errors.push(m.text()); });
+  p.on("console", (m) => { if (/not available|could not draw/.test(m.text())) errors.push(m.text()); });
   let send, epoch = 0, turn = 0;
   await p.routeWebSocket("**/ws", (ws) => {
     send = (m) => ws.send(JSON.stringify({ epoch, turn, ...m }));
@@ -39,7 +39,10 @@ async function check(browser, face) {
   // A guest circles or visits another piece, so it may pass in front of it
   const tidy = async (what) => assert.deepEqual(await p.evaluate(() => {
     const box = (n) => n.getBoundingClientRect(), paper = box(document.querySelector("#board svg")), bad = [], hits = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 5;
-    const arts = [...document.querySelectorAll("#board .piece:not(.guest)")].filter((n) => n.getAttribute("opacity") > 0.5).map((n) => [n.querySelector("text")?.textContent || "picture", box(n)]);
+    // Shape by shape, and along each path: the box round something that turns is larger than the thing itself
+    const spots = (e) => { const m = e.getScreenCTM(), n = e.getTotalLength(); return Array.from({ length: 61 }, (_, i) => e.getPointAtLength((n * i) / 60).matrixTransform(m)).map((q) => ({ left: q.x, right: q.x, top: q.y, bottom: q.y })); };
+    const around = (n) => { const all = [...n.querySelectorAll("*")].filter((e) => !e.childElementCount && !e.closest("[clip-path]") && (box(e).width || box(e).height)).flatMap((e) => (e.localName === "path" ? spots(e) : [box(e)])); return { left: Math.min(...all.map((r) => r.left)), right: Math.max(...all.map((r) => r.right)), top: Math.min(...all.map((r) => r.top)), bottom: Math.max(...all.map((r) => r.bottom)) }; };
+    const arts = [...document.querySelectorAll("#board .piece:not(.guest)")].filter((n) => n.getAttribute("opacity") > 0.5).map((n) => [n.querySelector("text")?.textContent || "picture", around(n)]);
     const words = [...document.querySelectorAll("#board .caption text, #board .stage > text")].filter((n) => n.textContent && n.parentNode.getAttribute("opacity") !== "0.00").map((n) => [n.textContent, box(n)]);
     for (const [name, r] of [...arts, ...words]) if (r.left < paper.left - 3 || r.right > paper.right + 3 || r.top < paper.top - 3 || r.bottom > paper.bottom + 3) bad.push(`${name} leaves the board`);
     for (const [name, r] of words) if (r.height < 14) bad.push(`${name} is too small`);
@@ -75,6 +78,8 @@ async function check(browser, face) {
     strings: [show("string", "Photon", { numbers: [1], name: "a" }), show("string", "Electron", { numbers: [2], name: "b" }), show("loop", "Graviton"), ["title", "One string, many notes"]],
     links: [show("phone", "Phone"), show("cloud", "Cloud"), show("database", "A rather long database name"), ["link", "phone", "cloud", "asks"], ["link", "cloud", "database", "looks up"]],
     orbit: [show("sun", "Sun"), show("earth", "Earth"), ["orbit", "earth", "sun", ""], show("dimension", "Curled-up dimension")],
+    moons: [show("sun", "Sun"), show("earth", "Earth"), show("moon", "Moon"), ["orbit", "earth", "sun", ""], ["orbit", "moon", "earth", ""]],
+    eclipse: [["title", "Solar eclipse"], show("sun", "Sun"), show("moon", "Moon", { size: "small" }), show("earth", "Earth")],
     charts: [show("bars", "Sales: May, June, July", { numbers: [4, 7, 9] }), show("pie", "Budget: Rent, Food, Fun", { numbers: [5, 3, 2] })],
     sketch: [["box", 60, 80, 200, 120, "Hut"], ["circle", 340, 140, 50, "Sun"], show("person", "You"), ["sketch", { name: "fish", label: "Fish" }], ["blob", [100, 200, 200, 150, 300, 200, 200, 260], "", { fill: "teal" }]],
   };
@@ -87,6 +92,8 @@ async function check(browser, face) {
       await p.waitForTimeout(400);
       await shot(`${name}-${viewport === phone ? "phone" : "desktop"}`);
       await tidy(`${name} at ${viewport.width}`);
+      if (name === "moons") assert.equal(await p.locator("#board .guest").count(), 2, "the moon circles the earth, which circles the sun");
+      if (name === "eclipse") assert.equal(await p.evaluate(() => { const all = [...document.querySelectorAll("#board .piece")].map((n) => n.transform.baseVal[0].matrix); return new Set(all.map((m) => Math.round(m.f))).size === 1 || new Set(all.map((m) => Math.round(m.e))).size === 1; }), true, "three stand in line");
     }
     await p.setViewportSize(desktop);
   }

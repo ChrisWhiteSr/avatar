@@ -43,8 +43,10 @@ const span = (n, f) => Array.from({ length: n + 1 }, (_, i) => f(i / n));
 // What a piece draws with. `spec` is the checked data from the server, `values` the numbers in it, which may change smoothly.
 export class Drawing {
   constructor(art, spec, values, index) {
-    Object.assign(this, { art, spec, values, index, texts: [], shake: 0, spin: 0, scale: 1 });
+    Object.assign(this, { art, spec, values, index, texts: [], shake: 0, spin: 0, scale: 1, phase: 0, last: 0 });
   }
+  // How far a motion has got, for one whose speed may change on the way
+  run(t, speed) { this.phase += (t - this.last) * speed; this.last = t; return this.phase; }
   color(usual) { return this.spec.color ?? usual; }
   n(usual, least = 1, most = 8) { return min(most, max(least, this.values.n0 ?? usual)); }
   group(attrs, parent = this.art) { return add(parent, "g", attrs); }
@@ -178,14 +180,14 @@ export const PIECES = {
     const line = strand(d, d.color(cycle(d.index))), usual = 1 + (d.index % 5);
     for (const x of [-62, 62]) add(d.art, "circle", { cx: x, cy: 0, r: 2.6, fill: "#33454f" });
     return (t) => {
-      const n = d.n(usual), swing = (15 + 5 * d.shake) * cos(t * (3.2 + 0.9 * n) * (1 + d.shake)) + 1.5 * sin(9 * t);
+      const n = d.n(usual), swing = (15 + 5 * d.shake) * cos(d.run(t, (3.2 + 0.9 * n) * (1 + d.shake))) + 1.5 * sin(9 * t);
       line(path(span(56, (u) => [-62 + 124 * u, swing * sin(n * u * TAU / 2)])));
     };
   } },
   loop: { w: 88, h: 88, tone: "purple", build(d) {
     const line = strand(d, d.color(cycle(d.index))), usual = 3 + (d.index % 4);
     return (t) => {
-      const n = round(d.n(usual)), swing = (7 + 2 * d.shake) * cos(t * (2.6 + 0.6 * n) * (1 + d.shake));
+      const n = round(d.n(usual)), swing = (7 + 2 * d.shake) * cos(d.run(t, (2.6 + 0.6 * n) * (1 + d.shake)));
       line(path(span(72, (u) => { const a = u * TAU, r = 32 + swing * sin(n * a + 0.5 * t); return [r * cos(a), r * sin(a)]; })) + "Z");
     };
   } },
@@ -277,7 +279,7 @@ export const PIECES = {
         "M30 -34C44 -42 74 -40 86 -28C90 -18 76 -12 70 -4C62 2 54 -8 46 -12C36 -14 26 -22 30 -34Z", "M34 -8C46 -14 58 -4 56 6C52 18 48 30 42 28C38 16 28 6 34 -8Z", "M76 14C84 8 98 14 96 22C90 30 78 28 76 14Z"]) add(land, "path", { d: p });
     }
     d.fill(disc(43), "veil-ink", { opacity: 0.55 });
-    return (t) => at(map, -((t * (7 + 25 * d.spin)) % 150) + 20, 0);
+    return (t) => at(map, -(d.run(t, 7 + 25 * d.spin) % 150) + 20, 0);
   } },
   moon: { w: 84, h: 84, tone: "gray", build(d) {
     d.ball(0, 0, 38, d.color("gray"));
@@ -308,7 +310,7 @@ export const PIECES = {
     for (let i = 0; i < 46; i++) { const k = ((i * 37) % 46) / 46, [x, y] = arm(k, i % 2 ? 0.35 : TAU / 2 - 0.3); add(disk, "circle", { cx: r1(x + 9 * sin(i * 7)), cy: r1(y + 9 * cos(i * 5)), r: 0.9 + (i % 3) * 0.5, fill: i % 4 ? "#fff" : "#ffc933", stroke: TONES[color][1], "stroke-width": 0.3 }); }
     d.glow(0, 0, 22, "yellow");
     add(d.art, "ellipse", { rx: 9, ry: 7, fill: "url(#ball-yellow)" });
-    return (t) => disk.setAttribute("transform", `rotate(${r1(-(9 + 40 * d.spin) * t)})`);
+    return (t) => disk.setAttribute("transform", `rotate(${r1(-d.run(t, 9 + 40 * d.spin) % 360)})`);
   } },
   blackhole: { w: 150, h: 84, tone: "ink", most: 2.8, build(d) {
     const color = d.color("orange"), [light, mid] = TONES[color], half = (up) => `M-66 0A66 17 0 0 ${up} 66 0`;
@@ -400,7 +402,7 @@ export const PIECES = {
     const color = d.color("gray"), g = d.group(), teeth = 10;
     d.fill(path(span(teeth * 4 - 1, (u) => { const i = round(u * (teeth * 4 - 1)), a = ((i + (i % 4 < 2 ? 0.18 : -0.18) * (i % 2 ? -1 : 1)) / (teeth * 4)) * TAU, r = i % 4 < 2 ? 48 : 37; return [r * cos(a), r * sin(a)]; })) + "Z", `ball-${color}`, { stroke: TONES[color][2], "stroke-width": 1.5 }, g);
     add(g, "circle", { r: 14, fill: "#fffdf5", stroke: TONES[color][2], "stroke-width": 2 });
-    return (t) => g.setAttribute("transform", `rotate(${r1(((18 + 70 * d.spin) * t) % 360)})`);
+    return (t) => g.setAttribute("transform", `rotate(${r1(d.run(t, 18 + 70 * d.spin) % 360)})`);
   } },
   bulb: { w: 92, h: 116, tone: "yellow", build(d) {
     const color = d.color("yellow"), glow = d.glow(0, -14, 46, color);
@@ -422,7 +424,7 @@ export const PIECES = {
     d.fill(disc(42), `ball-${color}`, { stroke: TONES[color][2], "stroke-width": 2.5 }, g);
     d.oval(33, 33, TONES[color][2], 1.4, {}, g);
     d.ink("M12 -13C6 -21 -13 -20 -12 -9C-11 2 13 -2 13 10C13 21 -8 21 -13 12M0 -26V26", TONES[color][2], 4.5, {}, g);
-    return (t) => g.setAttribute("transform", `scale(${r1(100 * (0.72 + 0.28 * cos((1.4 + 3 * d.spin) * t))) / 100} 1)`);
+    return (t) => g.setAttribute("transform", `scale(${r1(100 * (0.72 + 0.28 * cos(d.run(t, 1.4 + 3 * d.spin)))) / 100} 1)`);
   } },
   lock: { w: 80, h: 104, tone: "yellow", build(d) {
     const color = d.color("yellow");

@@ -4,8 +4,9 @@ import { Drawing, PIECES, TONES, add, bodyOf, chartWords } from "./pieces.js";
 
 const SIZE = 440, GAP = 16, LINE = 25, DIVE = 5, MOST = 8; // MOST pieces at once. More than that can't be read
 const AWAKE = 60; // seconds without a new mark before everything comes to rest, to save power
+const OWN = ["earth", "gear", "galaxy", "coin"], ROUND = ["atom", "nucleus", "proton", "loop", "star", "sun", "moon"]; // spin in a way of their own, or all the way round. The rest only sway
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-const { min, max, abs, sin, cos, sqrt, ceil, hypot } = Math;
+const { min, max, abs, sin, cos, sqrt, hypot } = Math;
 
 export function createStage(paper) {
   let live = [], past = [], leaving = [], links = [], running = new Set(), root, under, header, sketch, focus, title = "", made = {}, clock = 0, until = 0, stale = false;
@@ -13,7 +14,7 @@ export function createStage(paper) {
   // ---------- time ----------
   const timer = createTimer({ autoplay: false, onUpdate: (self) => {
     const left = until - clock;
-    if (left <= 0) { timer.pause(); return; }
+    if (left < 0.05) { timer.pause(); return; }
     clock += (min(100, self.deltaTime) / 1000) * min(1, left / 2); // slows down gently before it rests
     render();
   } });
@@ -103,6 +104,7 @@ export function createStage(paper) {
   }
 
   // ---------- layout ----------
+  const lead = (p) => (p.host ? lead(p.host) : p); // the piece it travels with
   const orbiting = (p) => p.riders.filter((r) => r.way === "orbit"), docked = (p) => p.riders.filter((r) => r.way === "move");
   function reach(p, i) { // half sizes of the path around it
     const m = max(p.w, p.h);
@@ -111,11 +113,11 @@ export function createStage(paper) {
   function room(p) { // its size with everything that travels with it
     const n = orbiting(p).length;
     let { w, h } = p;
-    if (n) { const [rx, ry] = reach(p, n - 1), extra = 0.36 * max(p.w, p.h); w = max(w, 2 * rx + extra); h = max(h, 2 * ry + extra); }
+    if (n) { const [rx, ry] = reach(p, n - 1), extra = 0.36 * max(p.w, p.h) * (orbiting(p).some((r) => orbiting(r).length) ? 2 : 1); w = max(w, 2 * rx + extra); h = max(h, 2 * ry + extra); }
     const [left, right] = [-1, 1].map((side) => (docked(p).some((r) => r.side === side) ? 0.62 * max(p.w, p.h) : 0));
     return { w: w + left + right, h, lean: (left - right) / 2 };
   }
-  const above = (p) => (orbiting(p).some((r) => r.label) ? LINE : 0); // room for the names of what circles it
+  const above = (p) => (orbiting(p).some((r) => r.label || orbiting(r).some((q) => q.label)) ? LINE : 0); // room for the names of what circles it
 
   // Try every number of columns, and keep the one that shows the pieces largest
   function places(items, top) {
@@ -123,6 +125,7 @@ export function createStage(paper) {
     const gapX = GAP + (links.some((l) => l.label) ? 58 : joined), gapY = 14 + joined;
     let best;
     for (let cols = 1; cols <= items.length; cols++) {
+      if (items.length === 3 && cols === 2) continue; // three stand in line
       const cell = (wide - gapX * (cols - 1)) / cols, rows = [];
       for (let i = 0; i < items.length; i += cols) rows.push(items.slice(i, i + cols));
       let art = 0, words = 0;
@@ -199,7 +202,7 @@ export function createStage(paper) {
   function dive(spec, inside) {
     const from = find(inside) ?? focus ?? live.filter((p) => !p.gone && !p.host).at(-1);
     if (!from) return place(create(spec));
-    const old = live.filter((p) => !p.gone), start = heart(from.host ?? from), scene = { pieces: old, links, name: from.label || from.name, focus, title, from };
+    const old = live.filter((p) => !p.gone), start = heart(lead(from)), scene = { pieces: old, links, name: from.label || from.name, focus, title, from };
     for (const l of links) l.node.remove();
     for (const p of old) p.gone = true;
     past.push(scene);
@@ -248,10 +251,10 @@ export function createStage(paper) {
   }
 
   function look(p) { // one piece fills the board, the others wait outside
-    focus = p.host ?? p;
+    focus = lead(p);
     const from = { x: focus.at.x, y: focus.at.y };
     arrange(1000);
-    for (const q of live) if (!q.gone && q !== focus && q.host !== focus) go(q.at, { x: q.at.x + (q.at.x - from.x) * 1.5, y: q.at.y + (q.at.y - from.y) * 1.5, o: 0 }, 800);
+    for (const q of live) if (!q.gone && lead(q) !== focus) go(q.at, { x: q.at.x + (q.at.x - from.x) * 1.5, y: q.at.y + (q.at.y - from.y) * 1.5, o: 0 }, 800);
   }
 
   // ---------- turning into something else ----------
@@ -299,15 +302,20 @@ export function createStage(paper) {
 
   // ---------- joining two pieces ----------
   function join(way, p, host, label) {
-    if (p === host || host.host || p.host) return;
+    while (host.host && (way === "move" || host.host.host || host.way === "move")) host = host.host; // a moon can circle a planet that circles a star, no deeper
+    if (p === host || p.host === host && p.way === way || lead(host) === p) return;
+    if (p.host) { // it leaves the piece it was with
+      p.host.riders = p.host.riders.filter((r) => r !== p);
+      for (const el of p.path ?? []) el.remove();
+      p.path = p.front = null;
+    }
     p.host = host;
     p.way = way;
     p.side = p.at.x > host.at.x ? 1 : -1;
     p.since = clock;
     p.from = { ...p.at };
     if (label) p.label = label;
-    for (const r of p.riders) { r.host = host; host.riders.push(r); }
-    p.riders = [];
+    if (way === "move" || host.host) { for (const r of p.riders) { r.host = host; host.riders.push(r); } p.riders = []; }
     host.riders.push(p);
     p.caption.replaceChildren();
     p.written = "";
@@ -320,9 +328,9 @@ export function createStage(paper) {
   }
   function follow(p) {
     const h = p.host, q = h.at, u = p.at.join, big = p.spec.size === "big" ? 1.5 : p.spec.size === "small" ? 0.7 : 1;
-    let x, y, s = (q.s * big * max(h.w, h.h) * (p.way === "orbit" ? 0.3 : 0.55)) / max(p.w, p.h), front = true;
+    let x, y, s = (q.s * big * max(h.w, h.h) * (p.way === "orbit" ? (h.host ? 0.42 : 0.3) : 0.55)) / max(p.w, p.h), front = true;
     if (p.way === "orbit") {
-      const i = orbiting(h).indexOf(p), [rx, ry] = reach(h, i).map((v) => v * q.s), a = 0.7 + i * 2 + (clock - p.since) * (1.25 - 0.25 * i);
+      const i = orbiting(h).indexOf(p), [rx, ry] = reach(h, i).map((v) => v * q.s), a = 0.7 + i * 2 + (clock - p.since) * (1.25 - 0.25 * i) * (h.host ? 2.2 : 1);
       x = q.x + rx * cos(a);
       y = q.y + ry * sin(a);
       front = sin(a) > 0;
@@ -335,6 +343,7 @@ export function createStage(paper) {
     }
     if (front !== p.front) { // in front of its host, or behind it
       p.front = front;
+      for (const r of p.riders) r.front = null; // they follow it to the other side
       if (front) h.node.after(p.node); else h.node.before(p.node);
       if (p.path) { h.node.before(p.path[0]); h.node.after(p.path[1]); }
     }
@@ -343,8 +352,8 @@ export function createStage(paper) {
   }
 
   function link(a, b, label) {
-    a = a.host ?? a;
-    b = b.host ?? b;
+    a = lead(a);
+    b = lead(b);
     if (a === b || links.some((l) => l.a === a && l.b === b)) return;
     const node = document.createElementNS("http://www.w3.org/2000/svg", "g");
     under.prepend(node);
@@ -383,11 +392,11 @@ export function createStage(paper) {
       if (p.host) Object.assign(p.at, p.gone ? {} : { x, y, s });
       const d = p.drawing, buzz = d.shake && !["string", "loop"].includes(p.kind) ? 1.8 * d.shake : 0;
       if (o > 0.01 && p.tick) p.tick(clock, p.at.grow);
-      const turn = d.spin && !d.turns ? ` rotate(${((clock - p.spun) * 70 * d.spin % 360).toFixed(1)})` : "";
+      const since = clock - p.spun, turn = d.spin && !OWN.includes(p.kind) ? ` rotate(${(ROUND.includes(p.kind) ? (since * 70) % 360 : 4 * d.spin * sin(3 * since)).toFixed(1)})` : "";
       set(p.node, "transform", `translate(${(x + buzz * sin(clock * 61)).toFixed(2)} ${(y + buzz * cos(clock * 53)).toFixed(2)}) scale(${(s * p.at.k).toFixed(4)})${turn}`);
       set(p.node, "opacity", o.toFixed(2));
       if (p.host) {
-        const h = p.host, told = orbiting(h).filter((r) => r.label && !r.gone);
+        const h = p.way === "orbit" ? lead(p) : p.host, told = orbiting(h).flatMap((r) => [r, ...orbiting(r)]).filter((r) => r.label && !r.gone);
         if (p.label && p.written !== "up") { p.written = "up"; p.caption.replaceChildren(); add(p.caption, "text", { "font-size": 18 }).textContent = p.label; }
         const i = told.indexOf(p), r = room(h);
         if (p.way === "move") set(p.caption, "transform", `translate(${x.toFixed(1)} ${(y + (p.h / 2) * s + 14).toFixed(1)})`);
@@ -399,7 +408,6 @@ export function createStage(paper) {
   }
 
   // ---------- marks ----------
-  const OWN = ["earth", "gear", "galaxy", "coin"]; // turn in a way of their own
   const acts = {
     show: (spec) => place(create(spec)),
     title: (words) => { title = words; arrange(); },
@@ -418,7 +426,7 @@ export function createStage(paper) {
     move(a, b, label) { a = find(a); b = find(b); if (a && b) join("move", a, b, label); },
     link(a, b, label) { a = find(a); b = find(b); if (a && b) link(a, b, label); },
     vibrate(name) { const p = find(name); if (p) go(p.drawing, { shake: 1 }, 500); },
-    spin(name) { const p = find(name); if (p) { p.spun = clock; p.drawing.turns = OWN.includes(p.kind); go(p.drawing, { spin: 1 }, 800); } },
+    spin(name) { const p = find(name); if (p) { p.spun = clock; go(p.drawing, { spin: 1 }, 800); } },
     pulse(name) { const p = find(name); if (p) go(p.at, { k: [1, 1.14, 1, 1.1, 1] }, 1100, "inOut(2)"); },
     fade(name) { const p = find(name); if (!p) return; if (focus === p) out(); leave(p); arrange(); },
   };

@@ -21,7 +21,8 @@ To explain anything else, prefer ready-made animated pieces. The app draws them 
 [[show PIECE | Label]] adds one next to the others. Pieces: """ + " ".join(PIECES) + """. card is a box holding its label, for a word, formula or anything missing here.
 Optional words after the piece: a color, big or small, =name when you need two of a kind, and numbers: waves in a string, loop or wave, electrons in an atom, values for bars, graph and pie. Example: [[show string =a 3 teal | Photon]] [[show bars 4 7 9 | Sales: May, June, July]]
 [[zoom PIECE | Label]] dives into the last piece (or: zoom PIECE in OTHER) and finds the new one inside. Great for going smaller or deeper. Naming a piece already on the board zooms to it, [[zoom out]] goes back.
-[[orbit A B]] A circles B. [[move A B]] A travels to B. [[link A B | label]] arrow. [[morph A PIECE | Label]] turns A into something else, [[morph A 5 2]] changes its numbers. [[vibrate A]] [[spin A]] [[pulse A]] draws attention. [[fade A]] removes it. [[title Words]] heading. [[clear]] empties the board for the next idea.
+Two or three pieces stand in one straight line in the order shown, as for an eclipse: sun, moon, earth.
+[[orbit A B]] A circles B, and B may circle something too. [[move A B]] A travels to B. [[link A B | label]] arrow. [[morph A PIECE | Label]] turns A into something else, [[morph A 5 2]] changes its numbers. [[vibrate A]] [[spin A]] [[pulse A]] draws attention. [[fade A]] removes it. [[title Words]] heading. [[clear]] empties the board for the next idea.
 A and B are piece names, or the =name you gave. Atoms, strings, planets and the like move by themselves. Keep at most four pieces on the board, then clear or zoom. One to three marks per sentence, right before the words they show. Example:
 Let's shrink. [[show apple | Apple]] Here's an apple. [[zoom atom | Atom]] Inside are atoms. [[clear]] [[show sun big | Sun]] [[show earth]] [[orbit earth sun]] Now the big picture: we circle the sun.
 For pictures of particular things, sketch by hand on a 440 by 440 board, origin top left, x y pairs. To put a sketch beside pieces, start it with [[sketch name | Label]].
@@ -118,6 +119,18 @@ def freehand(item):
     return item[0] != "step" and item[0] not in DIRECTIONS
 
 
+def styled(text, style):
+    """Take style words written after the coordinates out of the text, and return the label left. A bare word like red
+    may be the label itself, so it only counts next to a | or a fill- or soft- word."""
+    before, bar, label = text.partition("|")
+    words = before.split()
+    if (bar or any("-" in w for w in words if w in STYLES)) and any(w in STYLES for w in words):
+        style.update(STYLES[w] for w in words if w in STYLES)
+        words = [w for w in words if w not in STYLES]
+        return " ".join([*words, label.strip()]).strip()
+    return text.strip().removeprefix("|").strip()
+
+
 def shape(mark):
     """[kind, numbers..., label], or [kind, [numbers], label] for an outline. A style, if any, comes last as a dict of
     names from the lists above. Labels are always plain text."""
@@ -135,21 +148,22 @@ def shape(mark):
     while (word := args.split(maxsplit=1)) and word[0] in STYLES:
         key, value = STYLES[word[0]]
         style[key], args = value, word[1] if len(word) > 1 else ""
-    end = [style] if style else []
     if kind in OUTLINES:
         numbers, _, label = args.partition("|")
-        points, label = [number(p) for p in numbers.split()], label.strip()
+        words = numbers.split()
+        style.update(STYLES[w] for w in words if w in STYLES)
+        points, label = [number(w) for w in words if w not in STYLES], label.strip()
         if None in points or len(points) % 2 or not OUTLINES[kind] <= len(points) // 2 <= POINTS or len(label) > 40:
             return
         if len(set(zip(points[::2], points[1::2]))) < OUTLINES[kind] or label and kind in ("poly", "curve"):
             return
-        return [kind, points, label, *end]
+        return [kind, points, label, *([style] if style else [])]
     n = SIZES.get(kind)
     if not n:
         return
     parts = args.split(maxsplit=n)
     coords = [number(p) for p in parts[:n]]
-    label = parts[n].strip().removeprefix("|").strip() if len(parts) > n else ""
+    label = styled(parts[n], style) if len(parts) > n else ""
     if len(coords) < n or None in coords or len(label) > 40:
         return
     x, y, *size = coords
@@ -168,7 +182,7 @@ def shape(mark):
             return
     elif label or size == [x, y]:
         return
-    return [kind, *coords, label, *end]
+    return [kind, *coords, label, *([style] if style else [])]
 
 
 class BoardStream:
