@@ -54,13 +54,14 @@ export function createStage(paper) {
     return p;
   }
 
-  // Its parts arrive one after the other, lines are traced and bars grow
-  function enter(p) {
+  // Its parts arrive one after the other, lines are traced and bars grow. It first waits for the others to make room
+  function enter(p, wait = 0) {
     if (reduced.matches) return;
-    [...p.art.children].forEach((el, i) => { el.style.animationDelay = `${min(420, i * 45)}ms`; });
+    [...p.art.children].forEach((el, i) => { el.style.animationDelay = `${wait + min(420, i * 45)}ms`; });
     p.art.classList.add("enter");
     p.at.grow = 0;
-    go(p.at, { grow: 1 }, 900, "out(3)", () => p.art.classList.remove("enter"));
+    if (wait) { p.at.o = 0; go(p.at, { o: 1, delay: wait }, 200, "linear"); }
+    go(p.at, { grow: 1, delay: wait }, 900, "out(3)", () => p.art.classList.remove("enter"));
   }
 
   function remove(p) {
@@ -170,7 +171,10 @@ export function createStage(paper) {
       write(p, to.width);
       p.goal = to;
       const { x, y, s } = to;
-      if (p.fresh) { p.fresh = false; Object.assign(p.at, { x, y, s }); } else go(p.at, { x, y, s, o: 1 }, duration);
+      if (p.fresh || !p.at.grow) { // not seen yet, so it needn't slide
+        p.fresh = false;
+        Object.assign(p.at, { x, y, s });
+      } else go(p.at, { x, y, s, o: 1 }, duration);
       p.drawing.fit(s);
     }
     return found;
@@ -183,7 +187,7 @@ export function createStage(paper) {
     if (shown.length > MOST) leave(shown[0]);
     if (focus) { for (const q of shown) if (q !== focus && q !== p) go(q.at, { o: 1 }, 500); focus = null; }
     arrange();
-    enter(p);
+    enter(p, shown.length > 1 ? 330 : 0);
   }
 
   // ---------- zooming ----------
