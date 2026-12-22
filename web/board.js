@@ -10,6 +10,9 @@ const FILL = { ink: "#33454f", gray: "#c9d0d4", blue: "#9fcdf0", teal: "#9adbd3"
   red: "#f2968f", purple: "#c9b5ee", pink: "#f7b3cf", brown: "#c9a27e", white: "#ffffff" };
 const WIDTH = { thin: 1.2, thick: 5 };
 const CATCH_UP = 1600; // ms. However many marks come with some words, they are all drawn in this time
+// Ready-made pieces and their motions. Without them, for instance before scripts/setup.sh has run again, the rest still works
+const stage = await import("./stage.js").then((m) => m.createStage(paper)).catch((e) => console.warn("pieces are not available:", e.message));
+const BY_HAND = ["step", "box", "circle", "ellipse", "line", "arrow", "text", "poly", "curve", "shape", "blob"];
 let fresh = true, dismissed = false, timer, pending = [];
 
 // On a phone the board sits above the captions. Use the space left above it
@@ -43,7 +46,7 @@ function label(group, x, y, text, width, size = 22) {
 function arrow(group, x, y, endX, endY) {
   const angle = Math.atan2(endY - y, endX - x);
   const wing = (a) => [endX - 9 * Math.cos(a), endY - 9 * Math.sin(a)];
-  add(group, "path", { d: `M${x},${y}L${endX},${endY}M${wing(angle + 0.6)}L${endX},${endY} ${wing(angle - 0.6)}`, pathLength: 1 });
+  add(group, "path", { class: "arrow", d: `M${x},${y}L${endX},${endY}M${wing(angle + 0.6)}L${endX},${endY} ${wing(angle - 0.6)}`, pathLength: 1 });
 }
 
 // Lines through points. Smooth ones are bent at each point along its neighbours (Catmull-Rom), and never leave the board.
@@ -75,11 +78,18 @@ function paintStyle(group, { stroke, fill, soft, width } = {}) {
 }
 
 function draw(mark) {
+  if (!BY_HAND.includes(mark[0])) return stage?.act(mark);
+  if (stage?.active && mark[0] !== "step") return stage.sketch((parent) => byHand(mark, parent));
+  if (stage?.active) stage.reset(); // steps have the board to themselves
+  byHand(mark, paper);
+}
+
+function byHand(mark, parent) {
   const style = mark.at(-1)?.constructor === Object ? mark.at(-1) : undefined;
   const [kind, x, y, a, b, text] = style ? mark.slice(0, -1) : mark;
-  const group = add(paper, "g");
+  const group = add(parent, "g");
   if (kind === "step") {
-    const top = 5 + (paper.childElementCount - 1) * 75;
+    const top = 5 + (parent.childElementCount - 1) * 75;
     if (top > 5) arrow(group, 220, top - 19, 220, top - 3);
     add(group, "rect", { x: 20, y: top, width: 400, height: 56, rx: 9, pathLength: 1 });
     label(group, 220, top + (y ? 15.5 : 29), x, 380, 20);
@@ -114,13 +124,18 @@ function draw(mark) {
 function next() {
   timer = null;
   // Each mark has a time it is due, so a dense drawing can't fall further and further behind the words
-  while (pending.length && pending[0].due <= performance.now()) draw(pending.shift().mark);
+  while (pending.length && pending[0].due <= performance.now()) {
+    let wait = 0;
+    try { wait = draw(pending.shift().mark) ?? 0; } catch (e) { console.error("could not draw a mark:", e); } // the rest still comes
+    if (wait) for (const p of pending) p.due = Math.max(p.due, performance.now() + wait);
+  }
   if (pending.length) timer = setTimeout(next, Math.max(16, pending[0].due - performance.now()));
 }
 
 export function paint(marks) {
   if (dismissed || !marks?.length) return;
   if (fresh) {
+    stage?.reset();
     paper.replaceChildren();
     panel.hidden = false;
     fresh = false;
@@ -134,6 +149,7 @@ export function stopDrawing() {
   clearTimeout(timer);
   timer = null;
   pending = [];
+  stage?.pause();
   for (const animation of paper.getAnimations({ subtree: true })) animation.pause();
   dismissed = true;
 }
@@ -147,6 +163,7 @@ export function newAnswer() {
 export function hideBoard() {
   stopDrawing();
   panel.hidden = true;
+  stage?.reset();
   paper.replaceChildren();
 }
 close.onclick = hideBoard;

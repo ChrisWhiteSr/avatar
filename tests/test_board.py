@@ -1,11 +1,12 @@
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from board import COLORS, INSTRUCTIONS, LONGEST, MARKS, POINTS, BoardStream, shape
+from board import COLORS, DIRECTIONS, INSTRUCTIONS, LONGEST, MARKS, PIECES, POINTS, VALUES, BoardStream, shape
 
 
 class Marks(unittest.TestCase):
@@ -57,6 +58,17 @@ class Marks(unittest.TestCase):
         self.assertIsNotNone(shape("poly fill-yellow thick " + full))
         self.assertIsNone(shape(f"poly {full} 1 1"))
 
+    def test_style_words_after_the_coordinates(self):
+        for mark, item in {
+                "circle 250 220 14 fill-gray": ["circle", 250, 220, 14, "", {"fill": "gray"}],
+                "circle 60 220 45 Sun fill-yellow": ["circle", 60, 220, 45, "Sun", {"fill": "yellow"}],
+                "circle red 60 220 45 fill-blue thick | Red Sun": ["circle", 60, 220, 45, "Red Sun", {"stroke": "red", "fill": "blue", "width": "thick"}],
+                "blob 1 1 50 1 25 40 fill-green | Red leaf": ["blob", [1, 1, 50, 1, 25, 40], "Red leaf", {"fill": "green"}],
+                "text 40 40 red": ["text", 40, 40, "red"], "text 40 40 A thin line": ["text", 40, 40, "A thin line"]}.items():
+            self.assertEqual(shape(mark), item)
+        for invalid in ("text 40 40 fill-red", "line 1 1 9 9 | Label", "blob 1 1 50 1 25 40 leaf fill-green"):
+            self.assertIsNone(shape(invalid), invalid)
+
     def test_malformed_outlines_and_styles(self):
         for invalid in ("curve 1 1", "curve 5 5 5 5", "poly 1 1 2", "shape 1 1 2 2", "shape 1 1 1 1 2 2", "blob 1 1 2 2 3 441", "poly 1 1 -2 3", "poly 1 1 2e2 3",
                         "poly 1 1 2 3 | label", "poly 1,1 2,3", "shape 1 1 9 1 5 5 Roof", "shape 1 1 9 1 5 5 | " + "Z" * 41, "shape M0 0 L 1 1 2 2",
@@ -71,6 +83,53 @@ class Marks(unittest.TestCase):
             for color in COLORS:
                 self.assertIn(f"{color}: ", names)
         self.assertIn(" ".join(COLORS), INSTRUCTIONS)
+
+    def test_ready_made_pieces(self):
+        for mark, item in {
+                "show atom | Atom": ["show", {"kind": "atom", "name": "atom", "label": "Atom"}],
+                "show string =a 3 teal big | Photon": ["show", {"kind": "string", "name": "a", "label": "Photon", "color": "teal", "size": "big", "numbers": [3]}],
+                "show bars 4 7.5 -2 | Sales: May, June, July": ["show", {"kind": "bars", "name": "bars", "label": "Sales: May, June, July", "numbers": [4, 7.5, -2]}],
+                "show Quarks": ["show", {"kind": "quark", "name": "quarks"}],
+                "show microscope": ["show", {"kind": "card", "name": "microscope", "label": "microscope"}],  # no picture of one, so its name on a card
+                "zoom atom | Atom": ["zoom", {"kind": "atom", "name": "atom", "label": "Atom"}, ""],
+                "zoom into quark in proton": ["zoom", {"kind": "quark", "name": "quark"}, "proton"],
+                "zoom out": ["zoom", "out"],
+                "morph apple heart red | Love": ["morph", "apple", {"kind": "heart", "name": "heart", "label": "Love", "color": "red"}],
+                "morph a 5 2": ["morph", "a", {"numbers": [5, 2]}],
+                "orbit moon earth": ["orbit", "moon", "earth", ""], "link a b | asks": ["link", "a", "b", "asks"], "move rocket moon": ["move", "rocket", "moon", ""],
+                "vibrate a": ["vibrate", "a"], "spin a": ["spin", "a"], "pulse a": ["pulse", "a"], "fade a": ["fade", "a"], "clear": ["clear"],
+                "title Hidden dimensions": ["title", "Hidden dimensions"], "sketch fox | Fox": ["sketch", {"name": "fox", "label": "Fox"}]}.items():
+            self.assertEqual(shape(mark), item, mark)
+
+    def test_malformed_pieces(self):
+        for invalid in ("show", "show | Atom", "show a_b", "show ../x", "show constructor()", "show " + "a" * 30, "show atom | " + "Z" * 41, "show atom | <b>", "show bars " + "1 " * (VALUES + 1),
+                        "zoom", "zoom | Atom", "zoom quark in pro_ton", "morph", "morph apple", "morph a_b heart", "orbit moon", "orbit moon moon", "orbit moon earth sun", "link a", "vibrate", "vibrate a b",
+                        "fade url(#x)", "clear all", "title", "title " + "Z" * 41, "title a | b", "sketch a b", "sketch a.b", "show atom\n", "explode atom"):
+            self.assertIsNone(shape(invalid), invalid)
+        # Anything odd among the options is left out, never passed on
+        self.assertEqual(shape("show atom href=x onload=y 1e9 99999999999 =bad_name #fff"), ["show", {"kind": "atom", "name": "atom"}])
+        for mark in ("show __proto__", "show tostring", "show constructor"):
+            self.assertIn((shape(mark) or [0, {"kind": "card"}])[1]["kind"], ("card",))
+
+    def test_steps_may_follow_pieces_on_an_empty_board(self):
+        kinds = lambda text: [v[0] for k, v in BoardStream().feed(text) if k == "draw"]
+        self.assertEqual(kinds("[[show atom]][[step One]][[clear]][[step Two]][[show sun]][[step Three]]"), ["show", "clear", "step", "step"])
+        self.assertEqual(kinds("[[step a]]" * 9 + "[[clear]]" + "[[step b]]" * 9), ["step"] * 6 + ["clear"] + ["step"] * 6)
+        self.assertEqual(len(kinds("[[clear]][[show atom]]" * 200)), MARKS)
+
+    def test_the_page_knows_every_piece_and_motion(self):
+        web = Path(__file__).parent.parent / "web"
+        table = (web / "pieces.js").read_text().split("export const PIECES = {")[1].split("\n};")[0]
+        self.assertEqual(sorted(PIECES), sorted(re.findall(r"^  (\w+): \{", table, re.M)))
+        acts = (web / "stage.js").read_text().split("const acts = {")[1].split("\n  };")[0]
+        self.assertEqual(sorted(DIRECTIONS), sorted(re.findall(r"^    (\w+)[:(]", acts, re.M)))
+        for kind in DIRECTIONS:
+            self.assertIn(f"[[{kind}", INSTRUCTIONS)
+        self.assertIn(" ".join(PIECES), INSTRUCTIONS)
+        self.assertLess(len(INSTRUCTIONS), 4500)  # it is in every prompt
+        for example in re.findall(r"\[\[(.+?)\]\]", INSTRUCTIONS):
+            if not re.search(r"PIECE|\b[AB]\b|\bx[12]?\b|\bc?x\b|\.\.\.", example):
+                self.assertIsNotNone(shape(example), example)
 
 
 class Playback(unittest.IsolatedAsyncioTestCase):
@@ -140,13 +199,13 @@ class Playback(unittest.IsolatedAsyncioTestCase):
     async def test_a_mark_does_not_wait_long_for_its_words(self):
         import asyncio
         import server
-        for mark, sent in ((["line", 0, 0, 40, 20, ""], 1), (["step", "One", ""], 0)):
+        for mark, sent in ((["line", 0, 0, 40, 20, ""], 1), (["step", "One", ""], 0), (["zoom", {"kind": "atom", "name": "atom"}, ""], 0)):
             talk = server.Talk(AsyncMock(headers={}))
             queue = asyncio.Queue()
             queue.put_nowait(mark)
             voice = asyncio.create_task(talk._voice(0, queue, 0, {}))
             await asyncio.sleep(1)
-            self.assertEqual(talk.ws.send_text.call_count, sent)  # steps still wait
+            self.assertEqual(talk.ws.send_text.call_count, sent)  # steps and pieces still wait
             queue.put_nowait(None)
             await voice
             self.assertEqual(talk.ws.send_text.call_count, 1)
