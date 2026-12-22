@@ -49,6 +49,9 @@ async def life(app):
     global speech
     vocab = ", ".join([CFG["name"], *(p["label"] for p in CFG["projects"])])
     speech = await asyncio.to_thread(Speech, CFG["whisper_model"], vocab)
+    if CFG.get("speech_url"):
+        from remote_speech import RemoteSpeech
+        speech = RemoteSpeech(speech, CFG["speech_url"])
     log.info("ready")
     yield
     for b in brains.values():
