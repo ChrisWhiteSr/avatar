@@ -1,7 +1,7 @@
 :root{--ink:#f3efe6;--dim:#b9b3a6;--bg:#23282b;--panel:#171b1dcc;--line:#ffffff24;--go:#e8b04b;color-scheme:dark}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
-body{background:var(--bg) url(beach.jpg) center/cover no-repeat;color:var(--ink);font:16px/1.45 system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+body{background:var(--bg) url(study.jpg) center/cover no-repeat;color:var(--ink);font:16px/1.45 system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh;overflow:hidden}
 #face{position:fixed;inset:0}
 main,footer{position:relative;z-index:1}
 select,button,input:not([type=checkbox]){font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-height:44px}
@@ -58,3 +58,5 @@ header{position:fixed;top:calc(10px + env(safe-area-inset-top));right:12px;z-ind
 .talk span{margin-top:4px;color:var(--dim);font-size:14px}
 #talksBody h3{margin:0 0 4px;font-size:14px;color:var(--go)}
 #talksBody section p{margin:0 0 20px;white-space:pre-wrap;overflow-wrap:anywhere}
+#voiceNote{width:fit-content;margin:0 auto 8px;padding:4px 12px;border-radius:8px;background:var(--panel);text-align:center;font-size:14px;color:var(--go)}
+#voiceNote[hidden]{display:none}
