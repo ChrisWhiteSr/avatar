@@ -18,6 +18,7 @@ Made for one person on a private network. It has no login, so do not put it on t
 - `knowledge.py`: read-only access to the selected folder under `~/Code`. Skips hidden files, `.env` files and names that look like secrets
 - `builders.py`: hands jobs to coding agents in T3 Code and reports back
 - `speech.py`: speech to text, text to speech, sentence splitting
+- `remote_speech.py`: optional. Sends speech to a graphics card on another machine, and uses this one whenever that fails. See [SPEECH.md](SPEECH.md)
 - `web/`: the page. The face is [TalkingHead](https://github.com/met4citizen/TalkingHead)
 
 Conversations are not saved by this app. They stay in memory until "New conversation" or a restart. Claude Code may keep its own session files under `~/.claude/projects`.

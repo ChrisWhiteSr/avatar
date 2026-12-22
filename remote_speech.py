@@ -15,6 +15,7 @@ class RemoteSpeech:
         self.local = local
         self.url = url.rstrip("/")
         self.retry_at = 0
+        self.working = None  # only changes are logged
         self.pool = ThreadPoolExecutor(2)
 
     def _request(self, operation, payload):
@@ -51,11 +52,16 @@ class RemoteSpeech:
         if time.monotonic() >= self.retry_at:
             future = self.pool.submit(self._request, operation, payload)
             try:
-                return future.result(timeout)
+                result = future.result(timeout)
+                if not self.working:
+                    logging.info("Speech is on the GPU worker")
+                self.working = True
+                return result
             except Exception as exc:
                 future.cancel()
                 self.retry_at = time.monotonic() + 10
                 logging.warning("Speech worker unavailable (%s), using CPU", type(exc).__name__)
+                self.working = False
         return getattr(self.local, operation)(*args)
 
     def hear(self, audio):

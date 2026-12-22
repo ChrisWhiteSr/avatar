@@ -51,3 +51,20 @@ set "PATH=%CD%\.venv\Lib\site-packages\torch\lib;%PATH%"
 The PATH setting lets CTranslate2 find the CUDA libraries in PyTorch.
 Repeat it in each new shell. Use the same Tailscale Serve command above
 from Windows. No WSL installation or port forwarding into WSL is needed.
+
+### Start it with Windows
+
+Copy `deploy/windows/` into the same folder, then run once in an administrator PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install-speech-task.ps1
+tailscale set --unattended
+```
+
+The first line adds a scheduled task, AvatarSpeech, that starts at boot before anyone signs in and restarts the
+worker if it stops. The second keeps Tailscale connected when nobody is signed in. Without it the
+avatar uses its own CPU until someone does. The Tailscale Serve route above is remembered across restarts.
+
+To give the card to something else, run `Stop-ScheduledTask AvatarSpeech`, and `Start-ScheduledTask AvatarSpeech`
+to take it back. The avatar switches over by itself both ways. `Disable-ScheduledTask AvatarSpeech` keeps it off after a reboot.
+The latest output is in `worker.log`, and the run before it in `worker.previous.log`.
