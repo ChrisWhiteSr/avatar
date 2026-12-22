@@ -1,0 +1,99 @@
+# Avatar
+
+A talking avatar for your own projects. You speak, it answers out loud with a lip-synced face, and it knows what is in your project folders.
+It runs on your existing Claude, ChatGPT or Google subscription sign-in, with no API keys. Hearing, voice and face run on your own computer.
+
+![The Dude, a photo-real head that talks in the browser](portraits/dude.jpg)
+
+[Watch him talk](portraits/dude-talking.mp4). He is an original, computer-generated face and voice, not a real person.
+
+Made for one person on a private network. It has no login, so do not put it on the open internet: anyone who can open the page can ask about your projects.
+
+## How it works
+
+    microphone -> browser detects speech -> Whisper -> selected subscription model -> Kokoro voice -> 3D face in the browser
+
+- `server.py`: web server and conversation turns, including interruptions
+- `brain.py`: one open Claude session per project, signed in with the Claude plan. API key variables are removed on purpose
+- `knowledge.py`: read-only access to the selected folder under `~/Code`. Skips hidden files, `.env` files and names that look like secrets
+- `speech.py`: speech to text, text to speech, sentence splitting
+- `web/`: the page. The face is [TalkingHead](https://github.com/met4citizen/TalkingHead)
+
+Conversations are not saved by this app. They stay in memory until "New conversation" or a restart. Claude Code may keep its own session files under `~/.claude/projects`.
+
+## Topics
+
+Reload the page to discover visible top-level directories under `~/Code`.
+Topics are sorted by the newest folder, visible top-level entry or Git HEAD log timestamp.
+Aliases to another listed folder share its entry and conversation. Hidden folders
+and external symlinks are excluded. The projects list in `config.yaml` sets
+friendly labels, stable IDs and the initial default. Only the selected project
+is loaded. Selecting a topic can send its filtered brief to the chosen provider.
+
+## Model picker
+
+Choose Model in the settings menu (top right). The browser remembers the choice. Each topic and model
+has its own conversation. New conversation resets just that pair.
+
+Claude uses the signed-in Agent SDK with guarded project read and search tools.
+ChatGPT and Google use the signed-in Codex and Antigravity CLIs. Each turn sends
+the selected provider the filtered project brief, up to ten recent exchanges
+with that model, and the question. These CLIs receive no project filesystem
+mount. They return a complete answer before speech starts, so expect more latency.
+Do not select a provider for a project you do not want shared with that provider.
+
+The additional providers require Linux bubblewrap (bwrap), codex login with
+ChatGPT, and agy login for Google. The service user needs the CLIs on PATH.
+The isolated CLI processes have read-only sign-in files. Refresh expired
+sign-ins in the regular CLI. No API key fallback is configured.
+
+## Change things
+
+Edit `config.yaml` (projects, faces, voices, model), then `systemctl --user restart avatar`.
+
+## Set up from scratch
+
+Needs Linux, Python 3.12 with uv, Node, Chrome or Edge, and the Claude Code sign-in. The service file expects the project in `~/Code/avatar`.
+
+    scripts/setup.sh    # also creates config.yaml from config.example.yaml; put your projects in it
+    HF_HUB_OFFLINE=0 .venv/bin/python server.py    # first run downloads the speech models
+    ln -s ~/Code/avatar/deploy/avatar.service ~/.config/systemd/user/
+    systemctl --user enable --now avatar
+    tailscale serve --bg --https=9504 http://127.0.0.1:8996    # optional: reach it from your other devices
+
+Browsers only allow the microphone on `https` or `localhost`.
+
+## Test
+
+Test against a second copy (`AVATAR_PORT=8997 .venv/bin/python server.py`), since a new connection takes over from the one in use.
+
+    .venv/bin/python tests/test_core.py
+    .venv/bin/python tests/latency.py question.wav
+    PLAYWRIGHT=<path to playwright-core> node tests/models.cjs <url>
+    PLAYWRIGHT=<path to playwright-core> node tests/mic.cjs <url> <speech.wav> <silence.wav> <screenshot dir>
+    PLAYWRIGHT=<path to playwright-core> node tests/e2e.cjs <url> <speech.wav> <screenshot dir>
+    PLAYWRIGHT=<path to playwright-core> node tests/dude.cjs "<url>/?face=dude" <screenshot dir>
+    PLAYWRIGHT=<path to playwright-core> node tests/voice.cjs <url> <screenshot dir>
+
+Microphone trouble: `journalctl --user -u avatar | grep " mic "` shows which microphone was used, its loudest level, and any browser error.
+
+## The Dude (photo-real head)
+
+Pick him under Face in the settings menu, or open `/?face=dude`. Pick his voice at `/voices.html` (remembered per browser).
+The voices are recipes in `config.yaml`. After changing one, run `.venv/bin/python scripts/voice_samples.py` and restart.
+`web/splat-head.js` plays the voice and moves his face. `web/heads/dude.zip` is the head, built from `portraits/a.png`
+with [LAM](https://github.com/aigc3d/LAM) on an NVIDIA graphics card, using `head-builder/build_head.py`. It needs about 4 GB of GPU memory and 90 seconds.
+
+LAM heads are hollow, so an open mouth shows the back of the head. After building one, give it a mouth:
+
+    .venv/bin/python head-builder/add_mouth.py head-builder/dude-raw.zip web/heads/dude.zip
+
+His mouth shapes and timing come from Kokoro's own phonemes (`sounds()` in `speech.py`), not from the spelling.
+
+Use diffusers 0.32.2. 0.30.3 runs without errors but gives a scrambled face.
+
+## Credits and licences
+
+- Heads: LAM. Its code is Apache-2.0, but its [model weights are CC BY-NC 4.0](https://github.com/aigc3d/LAM/blob/master/LICENSE_WEIGHT), so treat `web/heads/dude.zip` and `head-builder/dude-raw.zip` as non-commercial. The movement clips inside them are LAM's samples
+- Browser drawing: [gaussian-splat-renderer-for-lam](https://www.npmjs.com/package/gaussian-splat-renderer-for-lam) and [TalkingHead](https://github.com/met4citizen/TalkingHead). TalkingHead's sample avatars have their own terms
+- Voice: [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M). Hearing: [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and [Silero VAD](https://github.com/ricky0123/vad)

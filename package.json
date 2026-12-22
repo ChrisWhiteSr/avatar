@@ -1,0 +1,19 @@
+{
+  "name": "avatar",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@ricky0123/vad-web": "^0.0.31",
+    "gaussian-splat-renderer-for-lam": "0.0.9-alpha.1",
+    "onnxruntime-web": "^1.31.1",
+    "three": "^0.186.1"
+  }
+}

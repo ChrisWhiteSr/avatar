@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>Avatar</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#23282b">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/","talkinghead":"./vendor/talkinghead/talkinghead.mjs"}}</script>
+<script src="vendor/vad/ort.wasm.min.js" defer></script>
+<script src="vendor/vad/bundle.min.js" defer></script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<div id="face" aria-hidden="true"></div>
+<header>
+  <button id="menu" type="button" popovertarget="settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+  <div id="settings" popover>
+    <label>Topic <select id="project"></select></label>
+    <label>Face <select id="faces"></select></label>
+    <label id="voiceRow" hidden>Voice <select id="voice"></select></label>
+    <label id="modelRow" hidden>Model <select id="model" title="Each model has its own conversation for this topic"></select></label>
+    <label id="bargein"><input id="barge" type="checkbox" checked> Let me interrupt by speaking</label>
+    <button id="fresh" type="button">New conversation</button>
+  </div>
+</header>
+<main>
+  <p id="you" aria-live="polite"></p>
+  <p id="said"></p>
+</main>
+<footer>
+  <p id="status" role="status">Loading the face</p>
+  <div id="bar">
+    <button id="mic" type="button" disabled>Start talking</button>
+    <form id="form"><input id="text" autocomplete="off" placeholder="Or type here" aria-label="Type a message" disabled></form>
+  </div>
+  <div id="microw" hidden><meter id="level" min="0" max="1" value="0" aria-label="Microphone level"></meter><label>Microphone <select id="mics"></select></label></div>
+</footer>
+</body>
+</html>

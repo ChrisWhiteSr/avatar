@@ -1,0 +1,320 @@
+import asyncio
+import base64
+import json
+import logging
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import numpy as np
+import uvicorn
+import yaml
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from brain import Brain
+from subscriptions import SubscriptionBrain
+from knowledge import discover_projects
+from speech import Chunker, Speech
+
+HERE = Path(__file__).parent
+CFG = yaml.safe_load((HERE / "config.yaml").read_text())
+
+
+def projects():
+    return discover_projects("~/Code", CFG["projects"])
+
+
+def default_project(items):
+    return next((p["id"] for p in CFG["projects"] if p["id"] in items), min(items, default=None))
+
+
+
+FACES = {f["id"]: f for f in CFG["faces"]}
+VOICES = {v["id"]: v for v in CFG.get("voices", [])}
+log = logging.getLogger("avatar")
+ears, mouth = ThreadPoolExecutor(1), ThreadPoolExecutor(1)
+speech = None
+MODELS = {m["id"]: m for m in CFG["models"]}
+brains: dict[tuple[str, str], Brain] = {}
+brains_lock = asyncio.Lock()
+current: "Talk | None" = None
+
+
+@asynccontextmanager
+async def life(app):
+    global speech
+    vocab = ", ".join([CFG["name"], *(p["label"] for p in CFG["projects"])])
+    speech = await asyncio.to_thread(Speech, CFG["whisper_model"], vocab)
+    log.info("ready")
+    yield
+    for b in brains.values():
+        await b.close()
+
+
+app = FastAPI(lifespan=life)
+
+
+async def get_brain(pid, fresh=False):
+    async with brains_lock:
+        if fresh and pid in brains:
+            await brains.pop(pid).close()
+        if pid not in brains:
+            project, model = pid
+            backend = SubscriptionBrain if "/" in model else Brain
+            b = backend(dict(CFG, model=model), projects()[project])
+            await b.start()
+            brains[pid] = b
+        return brains[pid]
+
+
+class Talk:
+    """One browser connection. A newer connection replaces an older one."""
+
+    def __init__(self, ws):
+        self.ws = ws
+        self.turn = 0
+        self.project = default_project(projects())
+        self.model = CFG["model"]
+        self.voice = next(iter(FACES.values()))["voice"]
+        self.cut_off = None
+        self.tasks = set()
+        self.epoch = 0
+        self.unasked = []  # said by the user, but cut short before Claude got it
+        self.scope = 0  # changes with the topic, so old words don't carry over
+
+    @property
+    def session(self):
+        return self.project, self.model
+
+    def spawn(self, coro):
+        t = asyncio.create_task(coro)
+        self.tasks.add(t)
+        t.add_done_callback(self._done)
+
+    def _done(self, t):
+        self.tasks.discard(t)
+        if not t.cancelled() and t.exception():
+            log.error("turn failed", exc_info=t.exception())
+
+    async def send(self, **m):
+        try:
+            await self.ws.send_text(json.dumps(dict(m, epoch=self.epoch)))
+        except (RuntimeError, WebSocketDisconnect):
+            pass  # browser went away
+
+    async def stop(self):
+        self.turn += 1
+        if b := brains.get(self.session):
+            try:
+                await b.interrupt()
+            except Exception:
+                log.exception("interrupt failed")
+
+    async def begin(self, message):
+        if self.project is None:
+            return await self.send(type="error", text="Select a project first.")
+        await self.stop()
+        if current is self:
+            if isinstance(message, bytes):
+                self.spawn(self.heard(self.turn, message))
+            else:
+                self.spawn(self.reply(self.turn, message))
+
+    async def heard(self, turn, pcm):
+        t0, scope = time.monotonic(), self.scope
+        try:
+            audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
+            text = await asyncio.get_running_loop().run_in_executor(ears, speech.hear, audio)
+        except Exception:
+            log.exception("transcription failed")
+            if turn == self.turn:
+                await self.send(type="error", text="Could not transcribe that. Please try again.")
+            return
+        if turn != self.turn:
+            # They paused, then carried on. Keep the first part for the next question.
+            if text and scope == self.scope:
+                self.unasked.append(text)
+            return
+        if not text and not self.unasked:
+            return await self.send(type="nothing")
+        await self.reply(turn, text, t0, time.monotonic() - t0)
+
+    async def reply(self, turn, text, t0=None, stt=0.0):
+        t0 = t0 or time.monotonic()
+        if turn != self.turn:
+            return
+        pid, brain, scope = self.session, None, self.scope
+        text = " ".join([*self.unasked, text]).strip()
+        self.unasked.clear()
+        question, asked = text, False
+        await self.send(type="you", text=text, turn=turn)
+        if turn != self.turn:
+            if scope == self.scope:
+                self.unasked.append(question)
+            return
+        if self.cut_off is not None:
+            said = self.cut_off or "nothing yet"
+            text = f"[{CFG['user_name']} interrupted you. What they had heard of your last reply: {said}]\n{text}"
+            self.cut_off = None
+        times = {"hear": round(stt, 2)}
+        queue: asyncio.Queue = asyncio.Queue()
+        voice = asyncio.create_task(self._voice(turn, queue, t0, times))
+        chunks = Chunker()
+        try:
+            brain = await get_brain(pid)
+
+            def valid():
+                nonlocal asked
+                is_current = turn == self.turn and brains.get(pid) is brain
+                asked |= is_current
+                return is_current
+
+            async for kind, data in brain.ask(text, valid):
+                if turn != self.turn:
+                    continue  # interrupted: let the session finish this turn quietly
+                if kind == "text":
+                    times.setdefault("think", round(time.monotonic() - t0 - stt, 2))
+                    for c in chunks.feed(data):
+                        queue.put_nowait(c)
+                elif kind == "tool":
+                    for c in chunks.flush():
+                        queue.put_nowait(c)
+                    await self.send(type="looking")
+                elif kind == "error":
+                    await self.send(type="error", text=data)
+            if not asked and scope == self.scope:
+                self.unasked.append(question)
+            for c in chunks.flush():
+                queue.put_nowait(c)
+        except Exception as e:
+            log.exception("model session failed")
+            if brain and brains.get(pid) is brain:
+                brains.pop(pid)
+                await brain.close()
+            if turn != self.turn:
+                return
+            await self.send(type="error", text=f"Lost the model session ({type(e).__name__}). Try again.")
+        finally:
+            queue.put_nowait(None)
+            await voice
+        if turn == self.turn:
+            await self.send(type="done", turn=turn, times=times)
+            log.info("turn times %s", times)
+
+    async def _voice(self, turn, queue, t0, times):
+        loop = asyncio.get_running_loop()
+        while (text := await queue.get()) is not None:
+            if turn != self.turn:
+                continue
+            try:
+                a = await loop.run_in_executor(mouth, speech.speak, text, self.voice)
+            except Exception:
+                log.exception("could not speak a sentence")
+                continue
+            if a and turn == self.turn:
+                times.setdefault("first_sound", round(time.monotonic() - t0, 2))
+                await self.send(type="say", turn=turn, text=text, pcm=base64.b64encode(a.pop("pcm")).decode(), **a)
+
+    async def control(self, m):
+        kind = m.get("type")
+        if kind == "text" and m.get("text", "").strip():
+            await self.begin(m["text"].strip()[:4000])
+        elif kind == "interrupt":
+            self.epoch = m.get("epoch", 0)
+            self.cut_off = str(m.get("heard", ""))[-600:]
+            await self.stop()
+        elif kind == "mic":
+            log.info("mic %s", json.dumps({k: str(v)[:200] for k, v in m.items() if k != "type"}))
+        elif kind == "setup":
+            self.epoch = m.get("epoch", 0)
+            self.cut_off = None
+            self.unasked.clear()
+            self.scope += 1
+            await self.stop()
+            model = m.get("model", CFG["model"])
+            if not isinstance(model, str) or model not in MODELS:
+                return await self.send(type="error", text="Unknown model. Reload the page.")
+            self.model = model
+            project = m.get("project", self.project)
+            if not isinstance(project, str) or project not in projects():
+                self.project = None
+                return await self.send(type="error", text="Project unavailable. Reload and select another topic.")
+            self.project = project
+            if m.get("face") in FACES:
+                self.voice = VOICES.get(m.get("voice")) or FACES[m["face"]]["voice"]
+            self.spawn(self.warm(self.turn, self.session, bool(m.get("fresh"))))
+
+    async def warm(self, turn, pid, fresh):
+        try:
+            await get_brain(pid, fresh)
+            if turn != self.turn:
+                return
+            await self.send(type="ready", project=pid[0], model=pid[1])
+        except Exception as e:
+            log.exception("could not open model session")
+            if turn != self.turn:
+                return
+            await self.send(type="error", text=f"Could not open a model session: {e}")
+
+
+@app.websocket("/ws")
+async def ws(sock: WebSocket):
+    global current
+    # Browsers send Origin; refuse other sites so they can't drive the avatar.
+    origin = sock.headers.get("origin", "")
+    if origin and origin.split("//")[-1] != sock.headers.get("host"):
+        return await sock.close(1008)
+    await sock.accept()
+    old = current
+    me = current = Talk(sock)
+    if old:
+        await old.stop()
+        await old.send(type="replaced")
+    try:
+        while current is me:
+            m = await sock.receive()
+            if current is not me or m["type"] == "websocket.disconnect":
+                break
+            if m.get("bytes"):
+                await me.begin(m["bytes"])
+            elif m.get("text"):
+                await me.control(json.loads(m["text"]))
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if current is me:
+            current = None
+            await me.stop()
+
+
+@app.get("/config")
+def config():
+    items = projects()
+    ordered = sorted(items.values(), key=lambda p: (-p.activity_ns(), p.label.casefold(), p.id))
+    return {"models": CFG["models"], "defaultModel": CFG["model"], "name": CFG["name"],
+            "defaultProject": default_project(items),
+            "projects": [{"id": p.id, "label": p.label} for p in ordered], "faces": CFG["faces"],
+            "voices": [{k: v[k] for k in ("id", "label", "note")} for v in VOICES.values()]}
+
+
+@app.get("/")
+def index():
+    return FileResponse(HERE / "web/index.html", headers={"Cache-Control": "no-cache"})
+
+
+class Page(StaticFiles):
+    async def get_response(self, path, scope):
+        r = await super().get_response(path, scope)
+        r.headers["Cache-Control"] = "no-cache"  # pick up changes on reload
+        return r
+
+
+app.mount("/", Page(directory=HERE / "web"))
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    uvicorn.run(app, host=CFG["host"], port=int(os.environ.get("AVATAR_PORT", CFG["port"])), ws_max_size=16_000_000, log_level="warning")

@@ -1,0 +1,290 @@
+const $ = (id) => document.getElementById(id);
+const cfg = await (await fetch("config")).json();
+document.title = cfg.name;
+// ?face=<id> picks a face, then gets out of the way so the menu works as usual.
+const asked = new URLSearchParams(location.search).get("face");
+if (cfg.faces.some((f) => f.id === asked)) { localStorage.setItem("face", asked); history.replaceState(null, "", location.pathname); }
+
+let ws, head, vad, micOn = false, ready = false, thinking = false, turn = -1, spoken = "", retry = 500, replaced = false;
+let ignoreBefore = -1, epoch = 0;
+
+const status = (t) => { $("status").textContent = t; };
+const speaking = () => Boolean(head?.isSpeaking || head?.speechQueue?.length || head?.isAudioPlaying);
+const send = (m) => ws?.readyState === 1 && (ws.send(JSON.stringify(m)), true);
+
+function showState() {
+  if (replaced || !ready) return;
+  if (speaking()) status(micOn && $("barge").checked ? "Speaking. Talk over me to interrupt" : "Speaking");
+  else if (thinking) status(thinking === "looking" ? "Looking that up" : "Thinking");
+  else if (micSilent()) status(`No sound from ${micName} yet. Say something, or pick another microphone below`);
+  else status(micOn ? "Listening" : "Press Start talking, or type");
+}
+setInterval(showState, 200);
+
+// ---------- face ----------
+const FACE_FIX = {
+  avaturn: { baseline: { headRotateX: -0.05, eyeBlinkLeft: 0.15, eyeBlinkRight: 0.15 },
+    retarget: { Hips: { y: 0.03 }, Spine: { y: 0.02 }, Spine1: { y: 0.02, z: 0.01 }, Spine2: { y: 0.02, z: 0.01 }, Neck: { z: 0.02, y: 0.01 }, Head: { z: 0.02 }, LeftShoulder: { rx: -0.5 }, RightShoulder: { rx: -0.5 }, scaleToHipsLevel: 1 } },
+  avatarsdk: { baseline: { headRotateX: -0.04, eyeBlinkLeft: 0.05, eyeBlinkRight: 0.05 },
+    retarget: { Neck: { z: -0.01, rx: -0.15 }, Neck1: { z: -0.01, rx: -0.15 }, Neck2: { z: -0.01, rx: -0.15 }, LeftShoulder: { rz: -0.3 }, RightShoulder: { rz: 0.3 }, scaleToEyesLevel: 1, origin: { y: -0.1 } } },
+};
+
+async function loadFace(id) {
+  const f = cfg.faces.find((x) => x.id === id);
+  if (f.kind === "splat") return head.load(`heads/${f.file}`, (p) => status(`Loading the face ${Math.round(100 * p)}%`));
+  await head.showAvatar({ url: `vendor/avatars/${f.file}`, body: f.body, avatarMood: "neutral", lipsyncLang: "en", ...FACE_FIX[id] },
+    (e) => e.lengthComputable && status(`Loading the face ${Math.round(100 * e.loaded / e.total)}%`));
+}
+
+// ---------- server ----------
+function connect() {
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws.onopen = () => { retry = 500; turn = ignoreBefore = -1; setup(); };
+  ws.onclose = () => {
+    ready = false; hush(); $("text").disabled = true;
+    if (replaced) return;
+    status("Disconnected. Reconnecting");
+    setTimeout(connect, retry); retry = Math.min(retry * 2, 8000);
+  };
+  ws.onmessage = (e) => handle(JSON.parse(e.data));
+}
+
+function setup(fresh = false) {
+  ready = false; hush(); $("text").disabled = true;
+  status(fresh ? "Starting over" : "Reading up on the project");
+  send({ type: "setup", epoch: ++epoch, project: $("project").value, model: cfg.models ? $("model").value : undefined, face: $("faces").value,
+    voice: localStorage.getItem(`voice:${$("faces").value}`) ?? undefined, fresh });
+}
+
+function handle(m) {
+  // Older servers omit epoch. New servers echo it even before the first audio.
+  if (replaced) return;
+  if (m.type !== "replaced" && m.epoch != null && m.epoch !== epoch) return;
+  if (m.type === "ready" && m.project !== $("project").value) return;
+  if (m.type === "ready") { ready = true; $("text").disabled = false; $("mic").disabled = micBusy; }
+  else if (m.type === "you") { turn = m.turn ?? turn; head.stopSpeaking(); $("you").textContent = m.text; $("said").textContent = spoken = ""; thinking = true; }
+  else if (m.type === "looking") thinking = "looking";
+  else if (m.type === "nothing") thinking = false;
+  else if (m.type === "say") {
+    if (m.turn <= ignoreBefore) return;
+    turn = m.turn;
+    const audioEpoch = epoch;
+    const pcm = Uint8Array.from(atob(m.pcm), (c) => c.charCodeAt(0)).buffer;
+    head.speakAudio({ audio: [pcm], words: m.words, wtimes: m.wtimes, wdurations: m.wdurations, shapes: m.shapes }, {},
+      (w) => { if (audioEpoch !== epoch || m.turn !== turn) return; spoken += w; $("said").innerHTML = ""; $("said").append(Object.assign(document.createElement("span"), { textContent: spoken })); });
+  }
+  else if (m.type === "done") { thinking = false; console.info("timings", JSON.stringify(m.times)); }
+  else if (m.type === "error") { thinking = false; $("said").textContent = m.text; ready = true; $("text").disabled = false; $("mic").disabled = micBusy; }
+  else if (m.type === "replaced") { replaced = true; hush(); stopMic(); $("text").disabled = $("mic").disabled = true; status("Open in another tab. Reload to use it here"); ws.close(); }
+}
+
+function hush() {
+  ignoreBefore = Math.max(ignoreBefore, turn);
+  head?.stopSpeaking(); thinking = false;
+}
+
+function interrupt() {
+  if (!speaking() && !thinking) return;
+  hush();
+  send({ type: "interrupt", epoch: ++epoch, heard: spoken.trim() });
+}
+
+// ---------- microphone ----------
+let micBusy = false, source = null, stream = null, meter = null, micName = "", micSince = 0, heardAny = false, peak = 0, topProb = 0;
+const report = (event, extra = {}) => send({ type: "mic", event, ...extra });
+
+const MIC_ERRORS = {
+  NotAllowedError: "The browser blocked the microphone. Allow it from the icon in the address bar, then press Start talking again. If the computer itself blocks it, check its microphone privacy settings.",
+  NotFoundError: "No microphone found. Plug one in or turn it on, then try again.",
+  NotReadableError: "Another app is using the microphone. Close it, then try again.",
+};
+
+async function openMic() {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error("this browser or window can't use a microphone here. Open the https address in Chrome or Edge.");
+  const want = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  const id = localStorage.getItem("mic");
+  try { return await navigator.mediaDevices.getUserMedia({ audio: id ? { ...want, deviceId: { exact: id } } : want }); }
+  catch (e) {
+    if (!id || !["OverconstrainedError", "NotFoundError"].includes(e.name)) throw e;
+    localStorage.removeItem("mic"); // the saved microphone is gone, so use the default
+    return navigator.mediaDevices.getUserMedia({ audio: want });
+  }
+}
+
+async function listMics() {
+  const mics = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput" && d.deviceId);
+  $("mics").replaceChildren(...mics.map((d, i) => new Option(d.label || `Microphone ${i + 1}`, d.deviceId)));
+  $("mics").value = stream.getAudioTracks()[0].getSettings().deviceId ?? "";
+  $("microw").hidden = false;
+}
+
+function watchLevel() {
+  meter?.disconnect();
+  source?.disconnect();
+  source = head.audioCtx.createMediaStreamSource(stream);
+  meter = head.audioCtx.createAnalyser(); meter.fftSize = 1024; source.connect(meter);
+  micSince = performance.now(); heardAny = false; peak = 0;
+}
+const samples = new Float32Array(1024);
+setInterval(() => {
+  if (!micOn || !meter) { $("level").value = 0; return; }
+  meter.getFloatTimeDomainData(samples);
+  const loud = Math.sqrt(samples.reduce((a, x) => a + x * x, 0) / samples.length);
+  peak = Math.max(peak, loud);
+  if (loud > 0.0015) heardAny = true;
+  $("level").value = Math.min(1, Math.sqrt(loud) * 2);
+}, 80);
+const micSilent = () => micOn && !heardAny && performance.now() - micSince > 6000;
+setInterval(() => { if (micOn) { report("level", { peak: +peak.toFixed(4), speech: +topProb.toFixed(2), audio: head.audioCtx.state }); peak = topProb = 0; } }, 10000);
+
+async function startMic() {
+  if (replaced || micBusy) return;
+  micBusy = $("mics").disabled = $("mic").disabled = true;
+  try {
+    await head.audioCtx.resume();
+    stream = await openMic();
+    if (replaced) return;
+    micName = stream.getAudioTracks()[0].label || "the microphone";
+    stream.getAudioTracks()[0].onended = () => { if (micOn) { stopMic(); $("said").textContent = `${micName} was disconnected.`; report("ended"); } };
+    if (!vad) {
+      vad = await window.vad.MicVAD.new({
+        model: "v5", baseAssetPath: "vendor/vad/", onnxWASMBasePath: new URL("vendor/vad/", location.href).href,
+        audioContext: head.audioCtx, startOnLoad: false, redemptionMs: 650, minSpeechMs: 250, preSpeechPadMs: 300,
+        getStream: async () => stream, resumeStream: async () => stream,
+        onFrameProcessed: (p) => { topProb = Math.max(topProb, p.isSpeech); },
+        onSpeechRealStart: () => { if ($("barge").checked) interrupt(); },
+        onSpeechEnd: (a) => {
+          if (!micOn || !ready || ws?.readyState !== 1 || (speaking() && !$("barge").checked)) return;
+          const out = new Int16Array(a.length);
+          for (let i = 0; i < a.length; i++) out[i] = Math.max(-1, Math.min(1, a[i])) * 32767;
+          thinking = true; ws.send(out.buffer);
+        },
+      });
+    }
+    if (replaced) return;
+    await vad.start();
+    if (replaced) return;
+    if (stream.getAudioTracks()[0].readyState === "ended") throw new Error("Microphone disconnected during startup");
+    if (!vad.listening) throw new Error(vad.errored || "speech detection did not start");
+    watchLevel();
+    micOn = true; $("said").textContent = "";
+    $("mic").textContent = "Mute"; $("mic").setAttribute("aria-pressed", "true");
+    report("on", { name: micName, audio: head.audioCtx.state, rate: head.audioCtx.sampleRate });
+    await listMics().catch((e) => console.warn("device list", e));
+  } catch (e) {
+    console.warn("microphone:", e.name, e.message);
+    report("failed", { name: e.name, detail: e.message, browser: navigator.userAgent });
+    await stopMic();
+    vad = null; // a failed detector can't be restarted, so build a new one next time
+    $("said").textContent = MIC_ERRORS[e.name] || `Microphone problem: ${e.message}`;
+  } finally {
+    if (replaced) await stopMic();
+    micBusy = $("mics").disabled = $("mic").disabled = replaced;
+  }
+}
+async function stopMic() {
+  micOn = false; $("mic").textContent = "Start talking"; $("mic").setAttribute("aria-pressed", "false");
+  micBusy = $("mics").disabled = $("mic").disabled = true;
+  const old = stream;
+  stream = null;
+  source?.disconnect(); source = null;
+  meter?.disconnect(); meter = null;
+  old?.getTracks().forEach((t) => t.stop());
+  try { await vad?.pause(); }
+  catch (e) { console.warn("microphone pause", e); vad = null; }
+  micBusy = $("mics").disabled = $("mic").disabled = replaced;
+}
+$("mics").onchange = async () => { localStorage.setItem("mic", $("mics").value); if (micOn) { await stopMic(); await startMic(); } };
+
+// ---------- controls ----------
+const fill = (el, items, key, fallback) => {
+  el.append(...items.map((x) => new Option(x.label, x.id)));
+  const saved = localStorage.getItem(key);
+  if (items.some((x) => x.id === saved)) el.value = saved;
+  else if (fallback) el.value = fallback;
+};
+fill($("project"), cfg.projects, "project", cfg.defaultProject);
+if (cfg.models) {
+  const picker = $("model");
+  const saved = localStorage.getItem("avatarModel");
+  for (const [prefix, label] of [["claude-", "Claude"], ["chatgpt/", "ChatGPT"], ["google/", "Google"]]) {
+    const group = document.createElement("optgroup");
+    group.label = label;
+    for (const item of cfg.models.filter(m => m.id.startsWith(prefix))) {
+      group.append(new Option(item.label, item.id));
+    }
+    if (group.children.length) picker.append(group);
+  }
+  picker.value = cfg.models.some(m => m.id === saved) ? saved : cfg.defaultModel;
+  $("modelRow").hidden = false;
+  picker.onchange = () => {
+    localStorage.setItem("avatarModel", picker.value);
+    $("you").textContent = $("said").textContent = "";
+    setup();
+  };
+}
+fill($("faces"), cfg.faces, "face");
+
+function syncVoice() {
+  if (!cfg.voices?.length || !$("voice")) return;
+  const face = cfg.faces.find(f => f.id === $("faces").value);
+  const picker = $("voice");
+  const stock = face.voice === "am_michael";
+  picker.replaceChildren();
+  if (!stock) picker.add(new Option("Face default", ""));
+  for (const v of cfg.voices) {
+    const option = new Option(v.id === "stock" ? "Michael" : v.label, v.id);
+    option.title = v.note;
+    picker.add(option);
+  }
+  const saved = localStorage.getItem(`voice:${face.id}`);
+  if (cfg.voices.some(v => v.id === saved)) picker.value = saved;
+  else if (stock) picker.value = "stock";
+  $("voiceRow").hidden = false;
+  picker.onchange = () => {
+    const key = `voice:${face.id}`;
+    if (picker.value) localStorage.setItem(key, picker.value);
+    else localStorage.removeItem(key);
+    setup();
+  };
+}
+syncVoice();
+
+$("mic").onclick = () => { micOn ? stopMic() : startMic(); };
+$("form").onsubmit = (e) => {
+  e.preventDefault(); head.audioCtx.resume();
+  const text = $("text").value.trim();
+  if (!ready || !text) return;
+  interrupt();
+  if (send({ type: "text", text })) { thinking = true; $("text").value = ""; }
+};
+$("project").onchange = () => { localStorage.setItem("project", $("project").value); $("you").textContent = $("said").textContent = ""; setup(); };
+$("faces").onchange = async () => {
+  localStorage.setItem("face", $("faces").value); hush(); syncVoice();
+  if (kind() !== faceKind) return location.reload(); // the two kinds of face use different renderers
+  await loadFace($("faces").value); setup();
+};
+$("fresh").onclick = () => { $("settings").hidePopover(); $("you").textContent = $("said").textContent = ""; setup(true); };
+document.addEventListener("visibilitychange", () => document.hidden && !speaking() ? head?.stop() : head?.start());
+
+const kind = () => cfg.faces.find((f) => f.id === $("faces").value).kind;
+const faceKind = kind();
+try {
+  if (faceKind === "splat") {
+    const { SplatHead } = await import("./splat-head.js");
+    $("face").classList.add("splat");
+    head = new SplatHead($("face"), () => speaking() ? "Responding" : thinking ? "Thinking" : micOn ? "Listening" : "Idle");
+  } else {
+    const { TalkingHead } = await import("talkinghead");
+    head = new TalkingHead($("face"), {
+      ttsEndpoint: "none", lipsyncModules: ["en"], lipsyncLang: "en", pcmSampleRate: 24000, cameraView: "upper",
+      cameraRotateEnable: false, modelPixelRatio: Math.min(devicePixelRatio, 2),
+      avatarIdleEyeContact: 0.6, avatarSpeakingEyeContact: 0.8,
+    });
+  }
+  window.head = head;
+  await loadFace($("faces").value);
+} catch (e) {
+  console.error(e); status(`Could not load the face: ${e.message}`); throw e;
+}
+connect();

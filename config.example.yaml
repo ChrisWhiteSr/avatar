@@ -1,0 +1,42 @@
+# Copy this to config.yaml, which git ignores, and put your own projects in it.
+# Restart after editing:  systemctl --user restart avatar
+host: 127.0.0.1
+port: 8996
+model: claude-sonnet-5-6      # or claude-haiku-5-5, claude-opus-5-6. Haiku was not clearly quicker in tests
+models:
+  - {id: claude-sonnet-5-6, label: Claude Sonnet 5.6}
+  - {id: claude-haiku-5-5, label: Claude Haiku 5.5}
+  - {id: claude-opus-5-6, label: Claude Opus 5.6}
+  - {id: chatgpt/gpt-6.3-astra, label: GPT-6.3 Astra}
+  - {id: chatgpt/gpt-6.2-sol, label: GPT-6.2 Sol}
+  - {id: chatgpt/gpt-6.1-terra, label: GPT-6.1 Terra}
+  - {id: chatgpt/gpt-6-luna, label: GPT-6 Luna}
+  - {id: google/gemini-4-carbon-low, label: Gemini Carbon}
+  - {id: google/gemini-4-neon-high, label: Gemini Neon}
+  - {id: google/gemini-helium-low, label: Gemini Helium}
+  - {id: google/gemini-4-hydrogen-low, label: Gemini Hydrogen}
+whisper_model: base.en        # small.en is more accurate but adds almost a second
+name: Ava
+user_name: Friend         # what it calls you
+
+# Optional labels and stable IDs for folders under ~/Code. First available entry is the default.
+projects:
+  - {id: avatar, label: This avatar, path: ~/Code/avatar}
+
+# Kokoro voices: https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md
+faces:
+  - {id: brunette, label: Woman 1, file: brunette.glb, body: F, voice: af_heart}
+  - {id: avaturn, label: Woman 2, file: avaturn.glb, body: F, voice: af_bella}
+  - {id: avatarsdk, label: Man, file: avatarsdk.glb, body: M, voice: am_michael}
+  - {id: dude, label: The Dude, file: dude.zip, kind: splat, voice: am_michael}
+
+# Recipes for the Dude, picked at /voices.html. blend averages Kokoro voices (repeat a name to weight it),
+# pitch below 1 is deeper, grit adds gravel. After a change: .venv/bin/python scripts/voice_samples.py, then restart.
+voices:
+  - {id: stock, label: Current voice, note: "What he has now, for comparison", blend: am_michael}
+  - {id: easy, label: Low and easy, note: "Naturally deep, slower, nothing added", blend: am_onyx, speed: 0.9}
+  - {id: porch, label: Front porch, note: "Deep but warmer, unhurried", blend: "am_onyx,am_michael", speed: 0.88, pitch: 0.95}
+  - {id: gravel, label: Gravel, note: "Front porch with a rough edge", blend: "am_onyx,am_michael", speed: 0.88, pitch: 0.94, grit: 0.35}
+  - {id: rambler, label: Rambler, note: "More ups and downs, a storyteller", blend: "am_puck,am_onyx", speed: 0.88, pitch: 0.96, grit: 0.15}
+  - {id: surfer, label: Old surfer, note: "Lighter and sun-worn", blend: "am_michael,am_fenrir", speed: 0.86, pitch: 0.89, grit: 0.25}
+  - {id: worn, label: Worn in, note: "The slowest and roughest", blend: "am_echo,am_onyx", speed: 0.83, pitch: 0.92, grit: 0.5}

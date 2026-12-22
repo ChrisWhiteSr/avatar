@@ -1,0 +1,21 @@
+.venv/
+node_modules/
+__pycache__/
+web/vendor/
+*.log
+
+# Secrets
+.env*
+*.pem
+*.key
+*token*.json
+auth.json
+credentials*
+
+# Private to this machine: settings, plans and pictures that name real projects
+config.yaml
+*.local.*
+avatar-meeting-agent-goals.md
+portraits/b.png
+portraits/options.jpg
+portraits/dude-talking.png

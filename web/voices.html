@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pick the Dude's voice</title>
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<style>
+body{display:block;height:auto;min-height:100dvh;overflow:auto}
+main{display:block;max-width:40rem;margin:0 auto;padding:24px 16px;text-align:left;pointer-events:auto}
+h1{font-size:24px;margin:0 0 4px}
+main p{margin:0;padding:0;background:none;color:var(--dim)}
+ul{list-style:none;margin:20px 0;padding:0}
+li{display:grid;grid-template-columns:1fr auto;gap:8px 12px;align-items:center;padding:14px 0;border-top:1px solid var(--line)}
+h2{font-size:18px;margin:0}
+audio{grid-column:1/-1;width:100%;height:40px}
+button[aria-pressed=true]{background:var(--go);color:#20180a;border-color:transparent;font-weight:600}
+a{color:var(--go)}
+</style>
+</head>
+<body>
+<main>
+  <h1>Pick the Dude's voice</h1>
+  <p>Each one says the same lines. The one you choose is used the next time he loads in this browser.</p>
+  <ul id="list"></ul>
+  <p><a href="./?face=dude">Talk to him</a></p>
+</main>
+<script type="module">
+const { voices } = await (await fetch("config")).json();
+const list = document.getElementById("list"), KEY = "voice:dude";
+const mark = () => list.querySelectorAll("button").forEach((b) => {
+  const on = b.value === (localStorage.getItem(KEY) ?? "stock");
+  b.setAttribute("aria-pressed", on); b.textContent = on ? "In use" : "Use this voice";
+});
+for (const v of voices) {
+  const li = document.createElement("li"), text = document.createElement("div"), use = document.createElement("button"), audio = document.createElement("audio");
+  text.append(Object.assign(document.createElement("h2"), { textContent: v.label }), Object.assign(document.createElement("p"), { textContent: v.note }));
+  Object.assign(use, { type: "button", value: v.id, onclick() { localStorage.setItem(KEY, v.id); mark(); } });
+  use.setAttribute("aria-describedby", text.id = `v-${v.id}`);
+  Object.assign(audio, { controls: true, preload: "none", src: `voices/${v.id}.mp3` });
+  audio.onplay = () => list.querySelectorAll("audio").forEach((a) => a !== audio && a.pause());
+  li.append(text, use, audio); list.append(li);
+}
+mark();
+</script>
+</body>
+</html>
