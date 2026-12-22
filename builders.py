@@ -63,8 +63,10 @@ class Builders:
 
     def permits(self, headers):
         """Only the listed Tailscale users, or this computer itself, may start agents."""
-        if not self.agents:
-            return False
+        return bool(self.agents) and self.owner(headers)
+
+    def owner(self, headers):
+        """Is this one of the listed Tailscale users, or this computer itself? Google Drive is only for them too."""
         login = headers.get("tailscale-user-login")
         if login:
             return login in self.allow

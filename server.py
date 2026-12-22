@@ -1,8 +1,10 @@
 import asyncio
 import base64
+import html
 import json
 import logging
 import os
+import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -11,12 +13,13 @@ from pathlib import Path
 import numpy as np
 import uvicorn
 import yaml
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from brain import Brain
+from brain import LIMIT, TOTAL, Brain
 from builders import Builders
+from drive import Drive, DriveError
 import health
 import transcripts
 from subscriptions import SubscriptionBrain
@@ -46,6 +49,7 @@ log = logging.getLogger("avatar")
 ears, mouth = ThreadPoolExecutor(1), ThreadPoolExecutor(1)
 speech = None
 builders = Builders(CFG)
+drive = Drive()
 MODELS = {m["id"]: m for m in CFG["models"]}
 brains: dict[tuple[str, str], Brain] = {}
 brains_lock = asyncio.Lock()
@@ -94,20 +98,53 @@ def finish(pieces):
     pieces.close()  # hangs up, which stops the model
 
 
-async def get_brain(pid, fresh=False):
+def conversation(hot, model, owner):
+    """The name of the conversation that has exactly these projects open, or a new name."""
+    for (name, m), b in reversed(brains.items()):  # the latest used first
+        if m == model and {p.id for p in b.hot} == set(hot) and (owner or not any(p.source == "Google Drive" for p in b.known)):
+            return name
+    name = "+".join(hot)
+    while (name, model) in brains:
+        name += "'"
+    return name
+
+
+def open_projects(ids, owner):
+    """The projects the page asked for, checked here, and what is wrong with the others."""
+    found, problems, code = [], [], projects()
+    for id in ids:
+        if id in code:
+            found.append(code[id])
+        elif id.startswith("drive:"):
+            try:
+                if not owner:
+                    raise DriveError("Google Drive is only open to the devices listed in config.yaml.")
+                found.append(drive.folder(id[6:]))
+            except DriveError as e:
+                problems.append({"id": id, "text": str(e)})
+        else:
+            problems.append({"id": id, "text": "That project is not in the code folder any more."})
+    return found, problems
+
+
+async def get_brain(pid, hot, fresh=False):
+    """hot is what should be open: a list of projects."""
     async with brains_lock:
         if fresh and pid in brains:
             await brains.pop(pid).close()
+        if pid in brains and {p.id for p in brains[pid].hot} != {p.id for p in hot}:
+            await brains[pid].introduce(brains[pid].set_hot(hot))
         if pid not in brains:
-            project, model = pid
+            model = pid[1]
             backend = SubscriptionBrain if "/" in model else Brain
-            b = backend(dict(CFG, model=model), projects()[project])
+            b = backend(dict(CFG, model=model), hot)
             b.builders, b.notify = builders, show_job
             b.may_build = lambda: bool(current and current.may_build)
-            b.transcript = transcripts.Transcript(b.project, model, CFG["user_name"], CFG["name"])
+            b.transcript = transcripts.Transcript(transcripts.home(b.known), model, CFG["user_name"], CFG["name"])
             b.health = lambda: health.report(speech, current.engine if current else "kokoro", current.engine_note if current else "")
             await b.start()
             brains[pid] = b
+        brains[pid] = brains.pop(pid)  # now the latest used
         return brains[pid]
 
 
@@ -117,7 +154,11 @@ class Talk:
     def __init__(self, ws):
         self.ws = ws
         self.turn = 0
-        self.project = default_project(projects())
+        first = default_project(projects())
+        self.hot = [projects()[first]] if first else []  # the projects open to the model, in the order they were picked
+        self.name = first  # of the conversation. None until there is something to talk about
+        self.choice = 0  # counts changes to hot, so a slow one can't undo a later one
+        self.owner = builders.owner(ws.headers)
         self.model = CFG["model"]
         self.voice = next(iter(FACES.values()))["voice"]  # for Kokoro
         self.engine, self.designed = "kokoro", None  # another voice model, and the voice it speaks with
@@ -131,7 +172,7 @@ class Talk:
 
     @property
     def session(self):
-        return self.project, self.model
+        return self.name, self.model
 
     def spawn(self, coro):
         t = asyncio.create_task(coro)
@@ -158,7 +199,7 @@ class Talk:
                 log.exception("interrupt failed")
 
     async def begin(self, message):
-        if self.project is None:
+        if self.name is None:
             return await self.send(type="error", text="Select a project first.")
         await self.stop()
         if current is self:
@@ -209,9 +250,10 @@ class Talk:
         voice = asyncio.create_task(self._voice(turn, queue, t0, times))
         chunks = Chunker()
         try:
-            brain = await get_brain(pid)
-            if brain.notes:
-                text = "\n".join([*brain.notes, text])
+            brain = await get_brain(pid, self.hot)
+            notes = list(brain.notes)
+            if notes:
+                text = "\n".join([*notes, text])
                 brain.notes.clear()
 
             def valid():
@@ -248,6 +290,8 @@ class Talk:
                         await self.send(type="looking")
                 elif kind == "error":
                     await self.send(type="error", text=data)
+            if not asked:
+                brain.notes[:0] = notes  # still to be told
             if not asked and scope == self.scope and not news:
                 self.unasked.append(question)
             for c in chunks.flush():
@@ -363,11 +407,13 @@ class Talk:
             self.cut_off = str(m.get("heard", ""))[-600:]
             await self.stop()
         elif kind == "news":  # the page is quiet, so tell what the builders reported
-            if self.may_build and self.project and (text := builders.news()):
+            if self.may_build and self.name is not None and (text := builders.news()):
                 await self.stop()
                 self.spawn(self.reply(self.turn, text, news=True))
         elif kind == "job":
             await self.answer_draft(bool(m.get("send")))
+        elif kind == "hot":
+            await self.choose(m.get("hot"))
         elif kind == "mic":
             log.info("mic %s", json.dumps({k: str(v)[:200] for k, v in m.items() if k != "type"}))
         elif kind == "setup":
@@ -380,11 +426,12 @@ class Talk:
             if not isinstance(model, str) or model not in MODELS:
                 return await self.send(type="error", text="Unknown model. Reload the page.")
             self.model = model
-            project = m.get("project", self.project)
-            if not isinstance(project, str) or project not in projects():
-                self.project = None
-                return await self.send(type="error", text="Project unavailable. Reload and select another topic.")
-            self.project = project
+            hot = m.get("hot", [m["project"]] if "project" in m else [p.id for p in self.hot])
+            self.choice += 1
+            choice = self.choice
+            if not self.fits(hot):
+                self.hot, self.name = [], None
+                return await self.send(type="error", text=f"Choose up to {LIMIT} projects.")
             if m.get("face") in FACES:
                 face = FACES[m["face"]]
                 self.voice = VOICES.get(m.get("voice")) or face["voice"]
@@ -393,7 +440,65 @@ class Talk:
             self.engine_note = ""
             if self.engine != "kokoro":
                 self.spawn(self.load_voice(self.scope))
-            self.spawn(self.warm(self.turn, self.session, bool(m.get("fresh"))))
+            code = projects()
+            if all(h in code for h in hot):
+                self.hot, problems = [code[h] for h in hot], []
+            else:  # asking Google takes a moment
+                self.hot, self.name = [], None
+                found = await asyncio.to_thread(open_projects, hot, self.owner)
+                if choice != self.choice:
+                    return
+                self.hot, problems = found
+            if not self.hot and hot:
+                self.name = None
+                await self.show_hot(problems)
+                return await self.send(type="error", text=problems[0]["text"] if problems else "Project unavailable. Pick another one.")
+            self.name = conversation([p.id for p in self.hot], self.model, self.owner)
+            self.spawn(self.warm(self.turn, self.session, bool(m.get("fresh")), problems))
+
+    @staticmethod
+    def fits(ids):
+        return isinstance(ids, list) and all(isinstance(i, str) and len(i) < 300 for i in ids) and len(set(ids)) == len(ids) <= LIMIT
+
+    async def choose(self, ids):
+        """Projects added or removed in the picker while the conversation goes on. Removing closes the files at once."""
+        if not self.fits(ids):
+            return await self.show_hot(error=f"That is too many. Up to {LIMIT} projects can be hot at once, so remove one first.")
+        self.choice += 1
+        choice, brain = self.choice, brains.get(self.session)
+        before = {p.id: p for p in self.hot}
+        self.hot = [before[i] for i in ids if i in before]
+        had_draft = bool(brain and brain.draft)
+        if brain:
+            brain.set_hot(self.hot)
+        if had_draft and not brain.draft:
+            await self.send(type="job", state="gone")
+        await self.show_hot(waiting=[i for i in ids if i not in before])
+        self.spawn(self.add([i for i in ids if i not in before], ids, choice))
+
+    async def add(self, new, ids, choice):
+        found, problems = await asyncio.to_thread(open_projects, new, self.owner)
+        if choice != self.choice:
+            return
+        order = {i: n for n, i in enumerate(ids)}
+        self.hot = sorted([*self.hot, *found], key=lambda p: order[p.id])
+        if self.name is None:  # nothing could be opened before, so there is no conversation yet
+            if self.hot:
+                self.name = conversation([p.id for p in self.hot], self.model, self.owner)
+                await self.warm(self.turn, self.session, False, problems)
+            return
+        if brain := brains.get(self.session):
+            await self.show_hot(problems, waiting=[p.id for p in found])
+            await brain.introduce(brain.set_hot(self.hot))
+        if choice == self.choice:
+            await self.show_hot(problems)
+
+    async def show_hot(self, problems=(), waiting=(), error=""):
+        """Tell the page what is open now, and how much of the shared room it takes."""
+        brain = brains.get(self.session)
+        sizes = brain.sizes if brain else {}
+        await self.send(type="hot", hot=[{"id": p.id, "label": p.label, "source": p.source, "size": sizes.get(p.id, 0), "partial": getattr(p, "partial", False)} for p in self.hot],
+                        problems=list(problems), waiting=list(waiting), error=error, used=brain.used if brain else 0, room=TOTAL, limit=LIMIT)
 
     async def answer_draft(self, send):
         """The Send and Cancel buttons on a drafted job."""
@@ -410,12 +515,13 @@ class Talk:
         except Exception:
             log.exception("could not send the job")
 
-    async def warm(self, turn, pid, fresh):
+    async def warm(self, turn, pid, fresh, problems=()):
         try:
-            brain = await get_brain(pid, fresh)
+            brain = await get_brain(pid, self.hot, fresh)
             if turn != self.turn:
                 return
-            await self.send(type="ready", project=pid[0], model=pid[1])
+            await self.show_hot(problems)
+            await self.send(type="ready", model=pid[1])
             await brain.show_draft()
             if self.may_build and builders.waiting():
                 await self.send(type="news")
@@ -463,22 +569,128 @@ def config():
     ordered = sorted(items.values(), key=lambda p: (-p.activity_ns(), p.label.casefold(), p.id))
     return {"version": web_version(), "models": CFG["models"], "defaultModel": CFG["model"], "name": CFG["name"],
             "defaultProject": default_project(items),
-            "projects": [{"id": p.id, "label": p.label} for p in ordered], "faces": CFG["faces"],
+            "projects": [{"id": p.id, "label": p.label} for p in ordered], "faces": CFG["faces"], "limit": LIMIT,
             "voices": [{k: v[k] for k in ("id", "label", "note")} for v in VOICES.values()],
             "voiceModels": [{"id": m["id"], "label": m["label"]} for m in VOICE_MODELS.values()], "designedVoices": list(DESIGNED.values())}
 
 
+class Picked:
+    """A Drive folder known only by its ID, which is all that looking up old conversations needs."""
+    source = "Google Drive"
+
+    def __init__(self, id):
+        self.id = self.label = id
+
+
 @app.get("/transcripts")
-def transcript_list(project: str):
-    p = projects().get(project)
-    return transcripts.listing(p) if p else JSONResponse([], 404)
+def transcript_list(request: Request, project: list[str] = Query()):
+    code, owner = projects(), builders.owner(request.headers)
+    ps = [code[i] if i in code else Picked(i) for i in project if i in code or owner and i.startswith("drive:")]
+    return transcripts.about(ps) if ps else JSONResponse([], 404)
 
 
 @app.get("/transcript")
-def transcript_text(project: str, name: str):
+def transcript_text(request: Request, project: str, name: str):
     p = projects().get(project)
+    if project == transcripts.Several.id:
+        mine = next((t for t in transcripts.listing(transcripts.Several([])) if t["name"] == name), None)
+        if mine and (builders.owner(request.headers) or not any(i.startswith("drive:") for i in mine["projects"])):
+            p = transcripts.Several([])
     text = transcripts.read(p, name) if p else None
     return PlainTextResponse("No such conversation" if text is None else text, 404 if text is None else 200, {"Cache-Control": "no-store"})
+
+
+# ---------- Google Drive, for the picker ----------
+# The model has no way to call these. It only gets the folders in Talk.hot.
+def not_yours(request):
+    origin = request.headers.get("origin", "")
+    if not builders.owner(request.headers) or origin and origin.split("//")[-1] != request.headers.get("host") or request.method == "POST" and not origin:
+        return JSONResponse({"error": "Google Drive is only open to the devices listed in config.yaml."}, 403)
+
+
+def way_back(request):
+    return f"{request.headers.get('x-forwarded-proto', request.url.scheme)}://{request.headers['host']}/drive/callback"
+
+
+def told(text, ok=False):
+    return HTMLResponse(f"<!doctype html><meta name=viewport content='width=device-width'><title>Google Drive</title><body style='font:18px system-ui;max-width:32rem;margin:15vh auto;padding:0 20px'><p>{html.escape(text)}</p>"
+                        f"<p>{'You can close this tab.' if ok else 'Close this tab and try again from Projects.'}</p>", 200 if ok else 400, {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
+@app.get("/drive/status")
+def drive_status(request: Request):
+    if no := not_yours(request):
+        return no
+    return dict(drive.status(), redirect=way_back(request))
+
+
+@app.get("/drive/folders")
+def drive_folders(request: Request, parent: str = "", words: str = ""):
+    if no := not_yours(request):
+        return no
+    try:
+        return drive.browse(parent, words.strip())
+    except DriveError as e:
+        return JSONResponse({"error": str(e)}, 400)
+
+
+@app.post("/drive/client")
+async def drive_client(request: Request):
+    if no := not_yours(request):
+        return no
+    try:
+        m = await request.json()
+        await asyncio.to_thread(drive.set_client, m.get("id", ""), m.get("secret", ""))
+    except (ValueError, AttributeError, DriveError) as e:
+        return JSONResponse({"error": str(e) if isinstance(e, DriveError) else "Could not read that."}, 400)
+    await drive_gone()
+    return {}
+
+
+@app.post("/drive/signout")
+async def drive_signout(request: Request):
+    if no := not_yours(request):
+        return no
+    cancelled = await asyncio.to_thread(drive.sign_out)
+    await drive_gone()
+    return {"cancelled": cancelled}
+
+
+async def drive_gone():
+    """Close the Drive folders of an account that was signed out, in every conversation."""
+    for b in list(brains.values()):
+        b.set_hot([p for p in b.hot if p.source != "Google Drive" or p.account == drive.account])
+    if current and any(p.source == "Google Drive" for p in current.hot):
+        await current.choose([p.id for p in current.hot if p.source != "Google Drive"])
+
+
+@app.get("/drive/signin")
+def drive_signin(request: Request):
+    if no := not_yours(request):
+        return no
+    try:
+        url, state = drive.begin(way_back(request))
+    except DriveError as e:
+        return told(str(e))
+    r = RedirectResponse(url, 303, {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    r.set_cookie("drive_state", state, max_age=900, httponly=True, samesite="lax", path="/drive", secure=url.startswith("https") and way_back(request).startswith("https"))
+    return r
+
+
+@app.get("/drive/callback")
+async def drive_callback(request: Request, state: str = "", code: str = "", error: str = ""):
+    if no := not_yours(request):
+        return no
+    if not state or not secrets.compare_digest(state.encode(), request.cookies.get("drive_state", "").encode()):
+        return told("That sign-in was not started from this browser.")
+    if error or not code:
+        return told("Google Drive was not connected, because the sign-in was cancelled.")
+    try:
+        await asyncio.to_thread(drive.finish, state, code)
+    except DriveError as e:
+        return told(str(e))
+    await drive_gone()
+    return told(f"Google Drive is connected as {drive.status()['email']}. No folder is open to {CFG['name']} until you pick one under Projects.", True)
 
 
 @app.get("/")

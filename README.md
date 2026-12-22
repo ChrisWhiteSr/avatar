@@ -14,9 +14,9 @@ Made for one person on a private network. It has no login, so do not put it on t
     microphone -> browser detects speech -> Whisper -> selected subscription model -> voice model -> 3D face in the browser
 
 - `server.py`: web server and conversation turns, including interruptions
-- `brain.py`: one open Claude session per project, signed in with the Claude plan. API key variables are removed on purpose
-- `knowledge.py`: read-only access to the selected folder under `~/Code`. Skips hidden files, `.env` files and names that look like secrets
+- `brain.py`: one open Claude session per conversation, signed in with the Claude plan. API key variables are removed on purpose
 - `builders.py`: hands jobs to coding agents in T3 Code and reports back
+- `knowledge.py`, `drive.py`: read-only access to the code folder and to the Google Drive folders you pick. Skips hidden files, `.env` files and names that look like secrets
 - `transcripts.py`: saves conversations as Markdown, lists them for the page and searches them
 - `health.py`: how both computers are doing
 - `speech.py`: speech to text, text to speech, sentence splitting
@@ -49,7 +49,7 @@ Each conversation is written as it happens to `transcripts/avatar-<date>-<model>
 every question and every answer. "Past conversations" in the settings menu lists them for the current topic and opens them.
 "New conversation", a change of model or a restart starts a new file. The avatar itself starts fresh then.
 
-Claude models can look back: ask "what did we decide about the logo last week?" They search the files for the current topic only.
+Claude models can look back: ask "what did we decide about the logo last week?" They search only conversations about the projects that are hot.
 A model sees only conversations held with the same company's models, so what you told ChatGPT or Gemini is not passed to Claude.
 Set `share_talks: true` in `config.yaml` to lift that. ChatGPT and Google models cannot look back, since they have no tools here.
 
@@ -60,14 +60,41 @@ Set `share_talks: true` in `config.yaml` to lift that. ChatGPT and Google models
 
 Claude Code may also keep its own session files under `~/.claude/projects`.
 
+## Several projects at once
+
+Press Projects in the settings menu to choose what is "hot", meaning open to the avatar: up to eight, from the code folder (`~/Code`) and Google Drive in any mix.
+You can add and remove projects in the middle of a conversation, and it carries on. Then ask across them: "does the pilot plan in Drive match what the code does?" It says which project each fact came from.
+
+- Each hot project gives a short introduction. Together they take at most as much room as one project did alone. The rest is searched and read when needed
+- Removing a project closes its files at once. What was already said stays in the conversation, so press New conversation to clear that too
+- The Topic menu works as before: it switches to one project, with a conversation of its own
+- The server decides what is open (`server.py`, `brain.py`). The avatar has no tool to change it, and every lookup is checked against the current choice
+- A coding job always has one target, a hot project in the code folder or the avatar itself. If it isn't clear which, the avatar asks. Agents never work in Drive
+- A conversation that used several projects, or Drive, is saved in `~/.local/state/avatar/transcripts`, not in any one project. It can be looked back at only while all the projects it used are hot
+- In the code folder, env files, names that suggest keys or passwords, and links that lead elsewhere stay closed, and keys inside ordinary files are blanked out. That catches common kinds of key, not every possible one
+- ChatGPT and Google models can't look anything up, so they only see the introductions. For a Drive folder that is just the file names
+
+### Google Drive
+
+The Google Drive tab in Projects lists the one-time setup steps: a free Google Cloud project with an OAuth client. Then you sign in, choosing the account. The page shows which one is connected.
+No folder is open until you add it. A folder includes everything in its subfolders.
+
+- **Google's permission is wider than your choice.** `drive.readonly` can read the whole Drive. Google has nothing narrower that opens an existing folder. The limit to your folders is kept by this app (`drive.py`), which asks Google only for files below them and checks again before handing one over
+- It can read Google Docs, Sheets (every tab) and Slides, PDFs with text in them, and plain text or Markdown. It says so when it can't read something: Word, Excel and PowerPoint files, scans, pictures. PDFs need `pdftotext` (`sudo apt install poppler-utils`)
+- Shortcuts are listed but not followed, since they can lead outside the folder. Files whose names suggest passwords or keys are kept back
+- A folder with more than 5,000 files or 500 subfolders is only partly covered, and the page says so. New files show up within five minutes
+- What it reads goes to the model you talk to, and answers are saved with the conversation
+- Only the Tailscale logins under `builders: allow`, or this computer itself, can sign in, browse Drive or talk about it
+- The sign-in is kept in `~/.local/state/avatar/google.json`, readable only by you. Sign out cancels it at Google and deletes it here
+
 ## Topics
 
 Reload the page to discover visible top-level directories under `~/Code`.
 Topics are sorted by the newest folder, visible top-level entry or Git HEAD log timestamp.
 Aliases to another listed folder share its entry and conversation. Hidden folders
 and external symlinks are excluded. The projects list in `config.yaml` sets
-friendly labels, stable IDs and the initial default. Only the selected project
-is loaded. Selecting a topic can send its filtered brief to the chosen provider.
+friendly labels, stable IDs and the initial default. Only hot projects
+are loaded. Selecting a topic can send its filtered brief to the chosen provider.
 
 ## Model picker
 
@@ -156,6 +183,8 @@ Test against a second copy (`AVATAR_PORT=8997 AVATAR_STATE=/tmp/jobs.json AVATAR
 
     .venv/bin/python tests/test_core.py
     .venv/bin/python tests/test_board.py
+    .venv/bin/python tests/test_projects.py    # several projects and Drive, with a stand-in for Google
+    PLAYWRIGHT=<path to playwright-core> node tests/projects.cjs <url> <screenshot dir> [ask]    # see the file for the stand-in
     PLAYWRIGHT=<path to playwright-core> node tests/board.cjs <url> <screenshot dir>
     .venv/bin/python tests/latency.py question.wav
     PLAYWRIGHT=<path to playwright-core> node tests/models.cjs <url>

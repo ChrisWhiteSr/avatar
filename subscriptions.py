@@ -47,15 +47,27 @@ class SubscriptionBrain(Brain):
         self.args = command(self.provider, self.model)
         self.history = []
         self.process = None
-        style = STYLE.format(name=self.cfg["name"], user=self.cfg["user_name"],
+        self.style = STYLE.format(name=self.cfg["name"], user=self.cfg["user_name"],
                              today=datetime.date.today().strftime("%B %-d, %Y"))
-        self.prompt = style.replace('say a few words such as "let me check", then use your search and read tools.',
-                                    'say what is missing. Never use tools.') + await asyncio.to_thread(self.project.brief)
+        self.style = self.style.replace('say a few words such as "let me check", then use your search and read tools.',
+                                            'say what is missing. Never use tools.')
+        await self.introduce()
+
+    async def introduce(self, added=()):
+        """These models can't look anything up. They get the introductions to whatever is hot with every question."""
+        for _ in range(3):
+            hot = list(self.hot)
+            text = await self.introductions()
+            if hot == self.hot:  # else it changed meanwhile, so start again
+                self.prompt, self.told = self.style + text, {p.id for p in hot}
+                return
 
     async def ask(self, text, valid):
         async with self.lock:
             if not valid():
                 return
+            if self.told != {p.id for p in self.hot}:  # never send a project that was just removed
+                await self.introduce()
             prompt = self.prompt + "\nConversation (answer the last user message only):\n" + json.dumps(
                 [*self.history, {"user": text}], ensure_ascii=False)
             if self.provider == "google":

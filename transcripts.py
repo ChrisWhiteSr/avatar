@@ -1,5 +1,6 @@
 """Keep each conversation as a Markdown file in the topic's own transcripts folder, written while it happens."""
 import datetime
+import json
 import logging
 import os
 import re
@@ -14,6 +15,21 @@ log = logging.getLogger("avatar")
 def is_transcript(parts):
     """Is this path, relative to the topic, one of our files?"""
     return len(parts) == 2 and parts[0] == FOLDER and bool(NAME.fullmatch(parts[1]))
+
+
+class Several:
+    """Where conversations about more than one project go, or about a Drive folder: not into any one project, since they may hold facts from the others."""
+    id = "several"
+    root = Path(os.environ.get("AVATAR_STATE", "~/.local/state/avatar/jobs.json")).expanduser().resolve().parent
+
+    def __init__(self, projects):
+        self.projects = [p.id for p in projects]
+        self.label = " and ".join(p.label for p in projects)
+
+
+def home(projects):
+    """The place for a conversation in which these projects have been open."""
+    return projects[0] if len(projects) == 1 and projects[0].source != "Google Drive" else Several(projects)
 
 
 def folder(project):
@@ -44,13 +60,20 @@ class Transcript:
         self.path = None
         self.failed = False
         self.answering = False
+        self.before = ""
+
+    def move(self, project):
+        """Carry on in a new file, because the conversation is now about other projects too."""
+        if self.path:
+            self.before = self.path.name
+        self.project, self.path, self.answering = project, None, False
 
     def _add(self, text):
         try:
             if not self.path:
                 d, now = folder(self.project), datetime.datetime.now()
                 prepare(d)
-                slug = re.sub(r"[^\w.]+", "-", self.model)
+                slug = re.sub(r"[^\w.]+", "-", self.model) + ("-several" if isinstance(self.project, Several) else "")
                 for n in range(1, 100):
                     p = d / f"avatar-{now:%Y-%m-%d-%H%M%S}-{slug}{f'-{n}' if n > 1 else ''}.md"
                     try:
@@ -59,7 +82,9 @@ class Transcript:
                     except FileExistsError:
                         continue
                 self.path = p
-                text = f"# Conversation about {self.project.label}\n\n- Date: {now:%Y-%m-%d %H:%M}\n- Model: {self.model}\n{text}"
+                text = (f"# Conversation about {self.project.label}\n\n- Date: {now:%Y-%m-%d %H:%M}\n- Model: {self.model}\n"
+                        + (f"- Projects: {json.dumps(self.project.projects)}\n" if isinstance(self.project, Several) else "")
+                        + (f"- Continues: {self.before}\n" if self.before else "") + text)
             fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "a", encoding="utf-8") as f:
                 f.write(text)
@@ -98,6 +123,22 @@ class Transcript:
         self.answering = False
 
 
+def projects_in(field):
+    try:
+        ids = json.loads(field or "[]")
+        return [str(i) for i in ids] if isinstance(ids, list) else []
+    except ValueError:
+        return []
+
+
+def about(projects):
+    """Saved conversations that only used these projects, newest first."""
+    ids = {p.id for p in projects}
+    found = [t for p in projects if p.source != "Google Drive" for t in listing(p)]
+    found += [t for t in listing(Several([])) if t["projects"] and ids.issuperset(t["projects"])]
+    return sorted(found, key=lambda t: t["name"], reverse=True)
+
+
 def listing(project):
     """Saved conversations, newest first."""
     found = []
@@ -111,10 +152,10 @@ def listing(project):
                 rows = f.read(4000).splitlines()
         except OSError:
             continue
-        fields = dict(r[2:].split(": ", 1) for r in rows[:6] if r.startswith("- ") and ": " in r)
+        fields = dict(r[2:].split(": ", 1) for r in rows[:8] if r.startswith("- ") and ": " in r)
         at = next((i for i, r in enumerate(rows) if r.startswith("## ")), len(rows))
         first = next((r for r in rows[at + 1:] if r.strip()), "")
-        found.append({"name": p.name, "date": fields.get("Date", ""), "model": fields.get("Model", ""), "first": first[:140]})
+        found.append({"name": p.name, "place": project.id, "projects": projects_in(fields.get("Projects")), "date": fields.get("Date", ""), "model": fields.get("Model", ""), "first": first[:140]})
     return found
 
 
@@ -135,24 +176,24 @@ def provider(model):
     return model.split("/")[0] if "/" in model else "claude"
 
 
-def shared(project, model, everyone=False):
-    """The saved conversations a model may look back at: this topic's, held with the same company's models unless everyone is set."""
-    return [t for t in listing(project) if everyone or (t["model"] and provider(t["model"]) == provider(model))]
+def shared(projects, model, everyone=False):
+    """The saved conversations a model may look back at: about the open projects and no others, held with the same company's models unless everyone is set."""
+    return [t for t in about(projects) if everyone or (t["model"] and provider(t["model"]) == provider(model))]
 
 
-def search(project, talks, words, limit=8):
+def search(projects, talks, words, limit=8):
     """The conversations with most of the words, newest first among equals, with the best passages. Without words, just the list."""
     words = [w for w in re.findall(r"\w+", words.lower()) if len(w) > 2]
-    hits = []
+    hits, places = [], {p.id: p for p in [*projects, Several([])]}
     for t in talks:
         if not words:
             hits.append((0, t, [t["first"]]))
             continue
-        parts = [" ".join(p.split()) for p in re.split(r"^## ", read(project, t["name"]) or "", flags=re.M)[1:]]
+        parts = [" ".join(p.split()) for p in re.split(r"^## ", read(places[t["place"]], t["name"]) or "", flags=re.M)[1:]]
         scored = sorted(((sum(w in p.lower() for w in words), -i, p) for i, p in enumerate(parts)), reverse=True)[:3]
         if scored and scored[0][0]:
             whole = " ".join(parts).lower()
             hits.append((sum(w in whole for w in words), t, [p[:300] for n, _, p in scored if n]))
     hits.sort(key=lambda h: -h[0])
     more = f"\n({len(hits) - limit} more)" if len(hits) > limit else ""
-    return "\n".join(f"{t['name']} ({t['date']})\n" + "\n".join(f"  {p}" for p in ps) for _, t, ps in hits[:limit]) + more or "No earlier conversation found."
+    return "\n".join(f"{t['name']} ({t['date']}{', about ' + ' and '.join(places[i].label for i in t['projects'] or [t['place']]) if len(projects) > 1 else ''})\n" + "\n".join(f"  {p}" for p in ps) for _, t, ps in hits[:limit]) + more or "No earlier conversation found."

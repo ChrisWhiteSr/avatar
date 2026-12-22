@@ -1,4 +1,5 @@
 import { hideBoard, newAnswer, paint, stopDrawing } from "./board.js";
+import { hot, hotIds, pickTopic, showHot, startPicker } from "./projects.js";
 
 const $ = (id) => document.getElementById(id);
 const cfg = await (await fetch("config")).json();
@@ -93,7 +94,7 @@ const speechModel = () => cfg.voiceModels?.length ? $("speech").value : "kokoro"
 function setup(fresh = false) {
   ready = false; hush(); hideBoard(); voiceNote(""); $("text").disabled = true;
   status(fresh ? "Starting over" : "Reading up on the project");
-  send({ type: "setup", epoch: ++epoch, project: $("project").value, model: cfg.models ? $("model").value : undefined, face: $("faces").value,
+  send({ type: "setup", epoch: ++epoch, hot: hotIds(), model: cfg.models ? $("model").value : undefined, face: $("faces").value,
     voice: localStorage.getItem(`voice:${$("faces").value}`) ?? undefined,
     speech: speechModel(), designed: localStorage.getItem(`designed:${$("faces").value}`) ?? undefined, fresh });
 }
@@ -102,9 +103,9 @@ function handle(m) {
   // Older servers omit epoch. New servers echo it even before the first audio.
   if (replaced) return;
   if (m.type !== "replaced" && m.epoch != null && m.epoch !== epoch) return;
-  if (m.type === "ready" && m.project !== $("project").value) return;
   if (m.type === "ready") { ready = true; $("text").disabled = false; $("mic").disabled = micBusy; }
   else if (m.type === "you") { turn = m.turn ?? turn; lastCue = null; newAnswer(); head.stopSpeaking(); $("you").textContent = m.text; $("said").textContent = spoken = ""; thinking = true; }
+  else if (m.type === "hot") showHot(m);
   else if (m.type === "news") news = true;
   else if (m.type === "job") showJob(m);
   else if (m.type === "notice") notice(m.text);
@@ -264,7 +265,7 @@ const fill = (el, items, key, fallback) => {
   if (items.some((x) => x.id === saved)) el.value = saved;
   else if (fallback) el.value = fallback;
 };
-fill($("project"), cfg.projects, "project", cfg.defaultProject);
+startPicker(cfg, send, notice);
 if (cfg.models) {
   const picker = $("model");
   const saved = localStorage.getItem("avatarModel");
@@ -319,7 +320,7 @@ $("form").onsubmit = (e) => {
   interrupt();
   if (send({ type: "text", text })) { thinking = true; $("text").value = ""; }
 };
-$("project").onchange = () => { localStorage.setItem("project", $("project").value); $("you").textContent = $("said").textContent = ""; setup(); };
+$("project").onchange = () => { if (!pickTopic($("project").value)) return; $("you").textContent = $("said").textContent = ""; setup(); };
 $("faces").onchange = async () => {
   localStorage.setItem("face", $("faces").value); hush(); syncVoice();
   if (kind() !== faceKind) return location.reload(); // the two kinds of face use different renderers
@@ -329,14 +330,14 @@ $("fresh").onclick = () => { $("settings").hidePopover(); $("you").textContent =
 
 // ---------- past conversations ----------
 const el = (tag, text, cls = "") => Object.assign(document.createElement(tag), { textContent: text, className: cls });
-const ask = (path, q) => fetch(`${path}?${new URLSearchParams({ project: $("project").value, ...q })}`, { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error(r.status); return r; });
+const ask = (path, q) => fetch(`${path}?${new URLSearchParams(q)}`, { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error(r.status); return r; });
 const modelName = (id) => cfg.models?.find((m) => m.id === id)?.label ?? id;
 async function listTalks() {
   $("talksBack").hidden = true;
-  $("talksTitle").textContent = `Past conversations: ${$("project").selectedOptions[0].text}`;
+  $("talksTitle").textContent = `Past conversations: ${hot.map((p) => p.label).join(", ") || "no project"}`;
   $("talksBody").replaceChildren();
   try {
-    const all = await (await ask("transcripts")).json();
+    const all = hotIds().length ? await (await ask("transcripts", hotIds().map((id) => ["project", id]))).json() : [];
     $("talksBody").replaceChildren(...all.map((t) => {
       const b = el("button", "", "talk");
       b.type = "button";
@@ -344,12 +345,12 @@ async function listTalks() {
       b.onclick = () => openTalk(t);
       return b;
     }));
-    if (!all.length) $("talksBody").append(el("p", "Nothing saved for this topic yet. Conversations appear here as soon as you start talking."));
+    if (!all.length) $("talksBody").append(el("p", "Nothing saved for this choice of projects yet. Conversations appear here as soon as you start talking."));
   } catch { $("talksBody").replaceChildren(el("p", "Could not load the conversations. Try again.")); }
 }
 async function openTalk(t) {
   try {
-    const text = await (await ask("transcript", { name: t.name })).text();
+    const text = await (await ask("transcript", { project: t.place, name: t.name })).text();
     $("talksBack").hidden = false;
     $("talksTitle").textContent = `${t.date}, ${modelName(t.model)}`;
     // Only plain text goes on the page, never HTML from the file

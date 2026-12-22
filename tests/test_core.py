@@ -165,7 +165,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
             await talk.control({"type": "setup", "model": "chatgpt/gpt-6.3-astra"})
             await asyncio.gather(*talk.tasks)
             self.assertNotEqual(original, talk.session)
-            warm.assert_awaited_once_with(talk.turn, talk.session, False)
+            warm.assert_awaited_once_with(talk.turn, talk.session, False, [])
             await talk.control({"type": "setup", "model": "unknown"})
             self.assertEqual(warm.call_count, 1)
             self.assertIn("Unknown model", talk.ws.send_text.call_args.args[0])
@@ -190,7 +190,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         asked = []
 
         class FakeBrain:
-            active, turns, notes, transcript = False, 0, [], Mock(failed=False)
+            active, turns, notes, transcript, hot, known, sizes, used = False, 0, [], Mock(failed=False), [], [], {}, 0
 
             async def interrupt(self):
                 pass
@@ -202,6 +202,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
                 yield
 
         brain, loop = FakeBrain(), asyncio.get_running_loop()
+        brain.hot = talk.hot
         results = [loop.create_future(), loop.create_future()]
         with (patch.object(server, "speech", Mock()), patch.dict(server.brains, {talk.session: brain}),
               patch.object(server, "get_brain", AsyncMock(return_value=brain)), patch.object(server, "current", talk),
@@ -415,15 +416,15 @@ class PastTalks(unittest.IsolatedAsyncioTestCase):
         self.tmp.cleanup()
 
     def test_found_by_words_and_kept_to_one_company(self):
-        mine = transcripts.shared(self.p, "claude-haiku-5-5")
+        mine = transcripts.shared([self.p], "claude-haiku-5-5")
         self.assertEqual(len(mine), 2)
-        found = transcripts.search(self.p, mine, "purple logo")
+        found = transcripts.search([self.p], mine, "purple logo")
         self.assertLess(found.index("settled"), found.index("can wait"))
         self.assertNotIn("secret", found)
-        self.assertEqual(len(transcripts.shared(self.p, "chatgpt/other")), 1)
-        self.assertEqual(len(transcripts.shared(self.p, "claude-haiku-5-5", everyone=True)), 3)
-        self.assertIn("No earlier", transcripts.search(self.p, mine, "zebra"))
-        self.assertIn("settled", transcripts.search(self.p, mine, ""))
+        self.assertEqual(len(transcripts.shared([self.p], "chatgpt/other")), 1)
+        self.assertEqual(len(transcripts.shared([self.p], "claude-haiku-5-5", everyone=True)), 3)
+        self.assertIn("No earlier", transcripts.search([self.p], mine, "zebra"))
+        self.assertIn("settled", transcripts.search([self.p], mine, ""))
 
     async def test_the_tools_open_only_what_was_listed(self):
         from brain import Brain

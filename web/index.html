@@ -9,6 +9,7 @@
 <meta name="theme-color" content="#23282b">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="board.css">
+<link rel="stylesheet" href="projects.css">
 <script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/","talkinghead":"./vendor/talkinghead/talkinghead.mjs"}}</script>
 <script src="vendor/vad/ort.wasm.min.js" defer></script>
 <script src="vendor/vad/bundle.min.js" defer></script>
@@ -20,6 +21,7 @@
   <button id="menu" type="button" popovertarget="settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
   <div id="settings" popover>
     <label>Topic <select id="project"></select></label>
+    <button id="openHot" type="button">Projects</button>
     <label>Face <select id="faces"></select></label>
     <label id="speechRow" hidden>Voice model <select id="speech"></select></label>
     <label id="voiceRow" hidden>Voice <select id="voice"></select></label>
@@ -46,6 +48,23 @@
 <dialog id="talks" aria-labelledby="talksTitle">
   <div id="talksBar"><button id="talksBack" type="button" hidden>Back</button><h2 id="talksTitle"></h2><button id="talksClose" type="button">Close</button></div>
   <div id="talksBody"></div>
+</dialog>
+<dialog id="hot" aria-labelledby="hotTitle">
+  <div class="bar"><h2 id="hotTitle">Projects</h2><button id="hotClose" type="button">Done</button></div>
+  <div id="hotBody">
+    <h3>Hot now <span id="hotCount"></span></h3>
+    <ul id="hotList"></ul>
+    <p id="hotNote" role="status"></p>
+    <div id="hotTabs" role="tablist" aria-label="Where to pick from">
+      <button type="button" role="tab" id="tabCode" aria-controls="hotCode">Code folder</button>
+      <button type="button" role="tab" id="tabDrive" aria-controls="hotDrive">Google Drive</button>
+    </div>
+    <section id="hotCode" role="tabpanel" aria-labelledby="tabCode">
+      <input id="hotFind" type="search" placeholder="Find a project" aria-label="Find a project" autocomplete="off">
+      <ul id="hotProjects" class="rows"></ul>
+    </section>
+    <section id="hotDrive" role="tabpanel" aria-labelledby="tabDrive"></section>
+  </div>
 </dialog>
 <footer>
   <p id="voiceNote" role="status" hidden></p>
