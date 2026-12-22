@@ -136,8 +136,7 @@ class RemoteSpeech:
     def say(self, text, engine, voice, stop):
         """Speak with one of the larger voice models. Yields pieces of the sentence, each with the text left after it.
         Raises Unavailable, possibly after some pieces. stop is a Stop."""
-        if time.monotonic() < self.retry_at:
-            raise Unavailable("the speech computer can't be reached")
+        # Tried even just after another request failed: hearing can be slow while a voice model loads, and a dead worker shows in 0.15 s
         first, letter, between = WAIT[engine]
         client = None
         try:
