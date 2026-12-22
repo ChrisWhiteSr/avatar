@@ -19,6 +19,12 @@ const assert = require("node:assert/strict");
       assert.equal(await page.textContent("#said"), "");
       assert.equal(await page.evaluate(() => localStorage.avatarModel), model);
     }
+    const words = () => page.evaluate(() => { $said = document.querySelector("#said"); $said.className = "speech"; $said.textContent = "Hi"; const shown = getComputedStyle($said).display !== "none"; $said.textContent = ""; return shown; });
+    assert.equal(await words(), false);
+    await page.check("#words");
+    assert.equal(await words(), true);
+    await page.uncheck("#words");
+    console.log("PASS words are hidden unless asked for");
     await page.selectOption("#voice", "gravel");
     await ready();
     assert.equal(await page.evaluate(() => localStorage["voice:brunette"]), "gravel");

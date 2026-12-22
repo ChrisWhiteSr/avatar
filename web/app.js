@@ -39,7 +39,7 @@ async function loadFace(id) {
 // ---------- server ----------
 function connect() {
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
-  ws.onopen = () => { retry = 500; turn = ignoreBefore = -1; setup(); };
+  ws.onopen = async () => { retry = 500; turn = ignoreBefore = -1; if (!(await updated())) setup(); };
   ws.onclose = () => {
     ready = false; hush(); $("text").disabled = true;
     if (replaced) return;
@@ -48,6 +48,41 @@ function connect() {
   };
   ws.onmessage = (e) => handle(JSON.parse(e.data));
 }
+
+// An agent may have changed this page. Pick that up, and carry on listening if the microphone was on.
+async function updated() {
+  const now = await fetch("config").then((r) => r.json()).catch(() => cfg);
+  if (now.version === cfg.version) return false;
+  sessionStorage.setItem("listen", micOn ? "1" : "");
+  location.reload();
+  return true;
+}
+
+// Problems are always shown. The words of the conversation only if "Show the words" is on.
+function notice(text) { $("said").className = ""; $("said").textContent = text; }
+const showWords = () => document.body.classList.toggle("quiet", !$("words").checked);
+$("words").checked = localStorage.words === "1";
+$("words").onchange = () => { localStorage.words = $("words").checked ? "1" : ""; showWords(); };
+showWords();
+
+// ---------- jobs for coding agents ----------
+let news = false, quietSince = 0, voiceAt = -1e9;
+function showJob(m) {
+  $("job").hidden = m.state === "gone";
+  $("jobButtons").hidden = m.state !== "draft" && m.state !== "failed";
+  $("jobTitle").textContent = { draft: `Send this to ${m.agent}? (${m.project})`, sent: `Sent to ${m.agent}. I'll tell you when it's done.`, failed: "That could not be sent" }[m.state] ?? "";
+  $("jobText").textContent = m.text ?? "";
+  if (m.state === "sent") setTimeout(() => { if ($("jobButtons").hidden) $("job").hidden = true; }, 6000);
+}
+$("jobSend").onclick = () => { $("jobButtons").hidden = true; send({ type: "job", send: true }); };
+$("jobCancel").onclick = () => send({ type: "job", send: false });
+// Pass on news only in a quiet moment, never over someone talking
+setInterval(async () => {
+  if (!ready || thinking || speaking() || performance.now() - voiceAt < 1500) { quietSince = performance.now(); return; }
+  if (!news || performance.now() - quietSince < 2000) return;
+  news = false;
+  if (!(await updated())) send({ type: "news" });
+}, 500);
 
 function setup(fresh = false) {
   ready = false; hush(); $("text").disabled = true;
@@ -63,6 +98,8 @@ function handle(m) {
   if (m.type === "ready" && m.project !== $("project").value) return;
   if (m.type === "ready") { ready = true; $("text").disabled = false; $("mic").disabled = micBusy; }
   else if (m.type === "you") { turn = m.turn ?? turn; head.stopSpeaking(); $("you").textContent = m.text; $("said").textContent = spoken = ""; thinking = true; }
+  else if (m.type === "news") news = true;
+  else if (m.type === "job") showJob(m);
   else if (m.type === "looking") thinking = "looking";
   else if (m.type === "nothing") thinking = false;
   else if (m.type === "say") {
@@ -71,10 +108,10 @@ function handle(m) {
     const audioEpoch = epoch;
     const pcm = Uint8Array.from(atob(m.pcm), (c) => c.charCodeAt(0)).buffer;
     head.speakAudio({ audio: [pcm], words: m.words, wtimes: m.wtimes, wdurations: m.wdurations, shapes: m.shapes }, {},
-      (w) => { if (audioEpoch !== epoch || m.turn !== turn) return; spoken += w; $("said").innerHTML = ""; $("said").append(Object.assign(document.createElement("span"), { textContent: spoken })); });
+      (w) => { if (audioEpoch !== epoch || m.turn !== turn) return; spoken += w; $("said").className = "speech"; $("said").innerHTML = ""; $("said").append(Object.assign(document.createElement("span"), { textContent: spoken })); });
   }
   else if (m.type === "done") { thinking = false; console.info("timings", JSON.stringify(m.times)); }
-  else if (m.type === "error") { thinking = false; $("said").textContent = m.text; ready = true; $("text").disabled = false; $("mic").disabled = micBusy; }
+  else if (m.type === "error") { thinking = false; notice(m.text); ready = true; $("text").disabled = false; $("mic").disabled = micBusy; }
   else if (m.type === "replaced") { replaced = true; hush(); stopMic(); $("text").disabled = $("mic").disabled = true; status("Open in another tab. Reload to use it here"); ws.close(); }
 }
 
@@ -145,13 +182,13 @@ async function startMic() {
     stream = await openMic();
     if (replaced) return;
     micName = stream.getAudioTracks()[0].label || "the microphone";
-    stream.getAudioTracks()[0].onended = () => { if (micOn) { stopMic(); $("said").textContent = `${micName} was disconnected.`; report("ended"); } };
+    stream.getAudioTracks()[0].onended = () => { if (micOn) { stopMic(); notice(`${micName} was disconnected.`); report("ended"); } };
     if (!vad) {
       vad = await window.vad.MicVAD.new({
         model: "v5", baseAssetPath: "vendor/vad/", onnxWASMBasePath: new URL("vendor/vad/", location.href).href,
         audioContext: head.audioCtx, startOnLoad: false, redemptionMs: 650, minSpeechMs: 250, preSpeechPadMs: 300,
         getStream: async () => stream, resumeStream: async () => stream,
-        onFrameProcessed: (p) => { topProb = Math.max(topProb, p.isSpeech); },
+        onFrameProcessed: (p) => { topProb = Math.max(topProb, p.isSpeech); if (p.isSpeech > 0.5) voiceAt = performance.now(); },
         onSpeechRealStart: () => { if ($("barge").checked) interrupt(); },
         onSpeechEnd: (a) => {
           if (!micOn || !ready || ws?.readyState !== 1 || (speaking() && !$("barge").checked)) return;
@@ -176,7 +213,7 @@ async function startMic() {
     report("failed", { name: e.name, detail: e.message, browser: navigator.userAgent });
     await stopMic();
     vad = null; // a failed detector can't be restarted, so build a new one next time
-    $("said").textContent = MIC_ERRORS[e.name] || `Microphone problem: ${e.message}`;
+    notice(MIC_ERRORS[e.name] || `Microphone problem: ${e.message}`);
   } finally {
     if (replaced) await stopMic();
     micBusy = $("mics").disabled = $("mic").disabled = replaced;
@@ -288,3 +325,9 @@ try {
   console.error(e); status(`Could not load the face: ${e.message}`); throw e;
 }
 connect();
+if (sessionStorage.getItem("listen")) {
+  sessionStorage.removeItem("listen");
+  // Browsers may refuse sound until a click, so only carry on if it starts by itself
+  await Promise.race([head.audioCtx.resume(), new Promise((r) => setTimeout(r, 1000))]);
+  if (head.audioCtx.state === "running") startMic(); else notice("I've been updated. Press Start talking to carry on.");
+}

@@ -16,6 +16,7 @@ Made for one person on a private network. It has no login, so do not put it on t
 - `server.py`: web server and conversation turns, including interruptions
 - `brain.py`: one open Claude session per project, signed in with the Claude plan. API key variables are removed on purpose
 - `knowledge.py`: read-only access to the selected folder under `~/Code`. Skips hidden files, `.env` files and names that look like secrets
+- `builders.py`: hands jobs to coding agents in T3 Code and reports back
 - `speech.py`: speech to text, text to speech, sentence splitting
 - `web/`: the page. The face is [TalkingHead](https://github.com/met4citizen/TalkingHead)
 
@@ -47,6 +48,21 @@ ChatGPT, and agy login for Google. The service user needs the CLIs on PATH.
 The isolated CLI processes have read-only sign-in files. Refresh expired
 sign-ins in the regular CLI. No API key fallback is configured.
 
+## Get things built by talking
+
+With a Claude model selected, ask for a change: "have Claude fix the login page" for the current topic, or "have Astra make your
+glasses darker" for the avatar itself. It writes the job, shows it, and asks. Say yes or press Send, and it starts an agent in
+[T3 Code](https://t3.codes) through the `t3` command. When the agent finishes or has a question, the avatar tells you out loud. Your answer
+goes back the same way. Follow-up jobs continue the agent's last thread for that project. The page reloads itself after an agent changes it.
+
+These agents can change files and run commands, so:
+
+- Nothing is sent until you answer, and the server enforces that. Text in a project or a report cannot start an agent
+- Only the Tailscale logins under `builders: allow` in `config.yaml`, or the computer it runs on, can send jobs
+- Remove `builders` from `config.yaml` to turn it off
+
+Sent jobs are remembered in `~/.local/state/avatar/jobs.json`.
+
 ## Change things
 
 Edit `config.yaml` (projects, faces, voices, model), then `systemctl --user restart avatar`.
@@ -65,7 +81,7 @@ Browsers only allow the microphone on `https` or `localhost`.
 
 ## Test
 
-Test against a second copy (`AVATAR_PORT=8997 .venv/bin/python server.py`), since a new connection takes over from the one in use.
+Test against a second copy (`AVATAR_PORT=8997 AVATAR_STATE=/tmp/jobs.json .venv/bin/python server.py`), since a new connection takes over from the one in use.
 
     .venv/bin/python tests/test_core.py
     .venv/bin/python tests/latency.py question.wav
@@ -74,6 +90,7 @@ Test against a second copy (`AVATAR_PORT=8997 .venv/bin/python server.py`), sinc
     PLAYWRIGHT=<path to playwright-core> node tests/e2e.cjs <url> <speech.wav> <screenshot dir>
     PLAYWRIGHT=<path to playwright-core> node tests/dude.cjs "<url>/?face=dude" <screenshot dir>
     PLAYWRIGHT=<path to playwright-core> node tests/voice.cjs <url> <screenshot dir>
+    PLAYWRIGHT=<path to playwright-core> node tests/jobs.cjs <url> <folder>    # starts a real agent. Its default topic must be a throwaway folder: see the file
 
 Microphone trouble: `journalctl --user -u avatar | grep " mic "` shows which microphone was used, its loudest level, and any browser error.
 

@@ -84,43 +84,82 @@ def edge(side, values):
     return sum(v[i:len(v) - 4 + i] * w for i, w in enumerate((0.1, 0.2, 0.4, 0.2, 0.1)))
 
 
-top, bottom = edge(1, V), edge(2, V)
+# Actual splat centers at neutral pose (mesh vertex + Gaussian offset)
+P = V + G[:, :3]
+top, bottom = edge(1, P), edge(2, P)
 top[:, 0] = bottom[:, 0] = xs
 move = {n: (edge(1, morphs[n]), edge(2, morphs[n])) for n in MOUTH}
-new = []  # position, size, colour, movement for each mouth shape
+new = []  # position, size, colour, opacity, movement for each mouth shape
 
-# The cavity hangs between the lip edges, so it is shut when they are. The lower middle is tinted as a tongue.
+# The raw head has a few near-white points just inside the lower lip, seen as pale bumps when the mouth opens. Shade them like the inside of a lip
+rgb = [col[f"f_dc_{k}"] for k in range(3)]
+rim = np.stack([np.interp(P[:, 0], xs, bottom[:, k]) for k in (1, 2)], 1)
+pale = ((abs(P[:, 0]) < 0.019) & (abs(P[:, 1] - rim[:, 0]) < 0.004) & (P[:, 2] < rim[:, 1] + 0.0008) & (P[:, 2] > rim[:, 1] - 0.012)
+        & (drop > 0.5 * drop[columns[len(xs) // 2][2]]) & (G[:, rgb[1]] > 0.7 * G[:, rgb[0]]) & (G[:, rgb[0]] > 0.3))
+G[np.ix_(pale, rgb)] = (0.36, 0.14, 0.13)
+print(f"shaded {pale.sum()} pale points inside the lower lip")
+
+# The cavity hangs strictly inside the lip edges (f in [0.10, 0.96]) and well behind all lip/teeth splats,
+# so static neutral-pose sorting always draws it behind lips & teeth, and forward lip pucker never pushes it through teeth.
 reach = max(abs(xs[0]), abs(xs[-1]))
-for i, x in enumerate(xs):
-    for f in np.linspace(-0.06, 1.0, 14):
-        p = top[i] * (1 - f) + bottom[i] * f
-        p = p - (0, 0, 0.010)
-        tongue = np.clip((f - 0.62) / 0.3, 0, 1) * np.clip(1.25 - (x / (0.75 * reach)) ** 2, 0, 1)
-        colour = np.array((0.10, 0.035, 0.035)) * (1 - tongue) + np.array((0.40, 0.16, 0.15)) * tongue
-        new.append((p, (0.0009, 0.0010, 0.0006), colour, {n: a[i] * (1 - f) + b[i] * f for n, (a, b) in move.items()}))
-
-# Upper teeth stay still while the lips move around them
 front = top[len(xs) // 2]
+for i, x in enumerate(xs):
+    if abs(x) > 0.0185:
+        continue
+    lat = abs(x) / 0.0185
+    edge_op = 4.5 * (1 - 0.85 * lat ** 3) + 0.3
+    for f in np.linspace(0.10, 0.96, 14):
+        p = top[i] * (1 - f) + bottom[i] * f
+        # Place cavity behind the teeth arch and deeper toward the back of the mouth
+        arch_z = front[2] - 0.0145 - (x / 0.022) ** 2 * 0.012
+        p = np.array((p[0], p[1], min(p[2] - 0.013, arch_z)), "<f4")
+        # Smooth, rounded warm tongue in the lower center; darker warm shadow above/behind
+        tf = np.clip((f - 0.66) / 0.28, 0, 1)
+        tf = tf * tf * (3 - 2 * tf)
+        tongue = tf * np.exp(-((x / (0.58 * reach)) ** 2))
+        depth_shade = 0.72 + 0.28 * f
+        cav_col = np.array((0.11, 0.038, 0.038)) * depth_shade
+        tongue_col = np.array((0.33, 0.145, 0.135))
+        colour = cav_col * (1 - tongue) + tongue_col * tongue
+        # Clamp forward (+Z) cavity motion so mouthPucker/mouthFunnel never push the cavity through static teeth
+        moves = {}
+        for n, (a, b) in move.items():
+            d = (a[i] * (1 - f) + b[i] * f).copy()
+            if d[2] > 0:
+                d[2] = 0.0
+            moves[n] = d
+        new.append((p, (0.0009, 0.0009, 0.0006), colour, edge_op, moves))
+
+# Upper teeth stay still while the lips move around them.
+# Placed strictly below the translucent moustache band (top <= front[1]+0.0028) and safely behind all lip splats (Z <= 83mm).
 x = 0.0
-for w in (0.0076, 0.0058):
+for w, drop_mm in ((0.0074, 0.0010), (0.0054, 0.0006)):
     for side in (-1, 1):
         c = side * (x + w / 2)
-        for u in (-0.3, -0.1, 0.1, 0.3):
+        for u in (-0.34, -0.12, 0.12, 0.34):
+            # Subtle inter-tooth crevice shading & gentle corner rounding at biting edge
+            edge_u = 0.78 if abs(u) > 0.25 else 1.0
             for v in np.linspace(0, 1, 5):
-                px, py = c + u * w, front[1] + 0.0022 - 0.0052 * v
-                shade = (1 - 0.75 * (abs(c) / 0.022) ** 1.5) * (0.78 + 0.22 * v)
-                new.append(((px, py, front[2] - 0.0065 - (px / 0.027) ** 2 * 0.017), (w * 0.15, 0.0007, 0.0005), np.array((0.72, 0.65, 0.56)) * shade, {}))
+                px = c + u * w
+                biting_lift = 0.00035 if (abs(u) > 0.25 and v > 0.8) else 0.0
+                top_y = front[1] + 0.0028 - 0.0008 * (abs(px) / 0.013) ** 2
+                py = top_y - (top_y - (front[1] - drop_mm + biting_lift)) * v
+                pz = front[2] - 0.0115 - (px / 0.023) ** 2 * 0.016
+                side_shade = 1 - 0.75 * (abs(px) / 0.019) ** 1.6
+                vert_shade = 0.80 + 0.20 * v
+                shade = max(0.22, side_shade) * vert_shade * edge_u
+                new.append(((px, py, pz), (w * 0.12, 0.00065, 0.00045), np.array((0.75, 0.69, 0.60)) * shade, 4.8, {}))
     x += w
 
-# Points to reuse: faintest first, moved by no expression, and not in the face
+# Points to reuse: faintest first, moved by no expression, in the back of the head (not neck/chest)
 total = sum(np.linalg.norm(m, axis=1) for m in morphs.values())
-free = np.flatnonzero((total < 2e-5) & (alpha < 0.08) & (V[:, 2] < front[2] - 0.05))
+free = np.flatnonzero((total < 2e-5) & (alpha < 0.08) & (V[:, 2] < front[2] - 0.05) & (V[:, 1] > 1.60))
 free = free[np.argsort(alpha[free])]
 assert len(free) >= len(new), f"need {len(new)} spare points, found {len(free)}"
-for i, (p, sigma, colour, moves) in zip(free, new):
+for i, (p, sigma, colour, op, moves) in zip(free, new):
     G[i, :3] = p - V[i]
-    G[i, [col[f"f_dc_{k}"] for k in range(3)]] = colour
-    G[i, col["opacity"]] = 5.0
+    G[i, rgb] = colour
+    G[i, col["opacity"]] = op
     G[i, [col[f"scale_{k}"] for k in range(3)]] = np.log(sigma)
     G[i, [col[f"rot_{k}"] for k in range(4)]] = (1, 0, 0, 0)
     for n, d in moves.items():

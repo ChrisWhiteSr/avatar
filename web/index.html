@@ -22,11 +22,17 @@
     <label>Face <select id="faces"></select></label>
     <label id="voiceRow" hidden>Voice <select id="voice"></select></label>
     <label id="modelRow" hidden>Model <select id="model" title="Each model has its own conversation for this topic"></select></label>
-    <label id="bargein"><input id="barge" type="checkbox" checked> Let me interrupt by speaking</label>
+    <label id="bargein" class="check"><input id="barge" type="checkbox" checked> Let me interrupt by speaking</label>
+    <label class="check"><input id="words" type="checkbox"> Show the words we say</label>
     <button id="fresh" type="button">New conversation</button>
   </div>
 </header>
 <main>
+  <section id="job" hidden aria-label="Job for a coding agent">
+    <h2 id="jobTitle"></h2>
+    <p id="jobText"></p>
+    <div id="jobButtons"><button id="jobSend" type="button">Send</button><button id="jobCancel" type="button">Cancel</button></div>
+  </section>
   <p id="you" aria-live="polite"></p>
   <p id="said"></p>
 </main>

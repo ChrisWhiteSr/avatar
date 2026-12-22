@@ -7,17 +7,17 @@ const SHAPES = {
   aa: { jawOpen: 0.36, ...both("mouthLowerDown", 0.25), ...both("mouthUpperUp", 0.12) },
   E: { jawOpen: 0.22, ...both("mouthStretch", 0.3), ...both("mouthLowerDown", 0.2), ...both("mouthSmile", 0.12) },
   I: { jawOpen: 0.15, ...both("mouthStretch", 0.32), ...both("mouthLowerDown", 0.2), ...both("mouthSmile", 0.18) },
-  O: { jawOpen: 0.27, mouthFunnel: 0.5, mouthPucker: 0.2 },
-  U: { jawOpen: 0.14, mouthPucker: 0.65, mouthFunnel: 0.3 },
-  PP: { ...both("mouthPress", 0.5), mouthRollLower: 0.3, mouthRollUpper: 0.3 },
-  FF: { jawOpen: 0.08, mouthRollLower: 0.5, ...both("mouthUpperUp", 0.25) },
+  O: { jawOpen: 0.24, mouthFunnel: 0.32, mouthPucker: 0.16 },
+  U: { jawOpen: 0.13, mouthPucker: 0.42, mouthFunnel: 0.2 },
+  PP: { ...both("mouthPress", 0.32), mouthRollLower: 0.14, mouthRollUpper: 0.08 },
+  FF: { jawOpen: 0.06, mouthRollLower: 0.32, ...both("mouthUpperUp", 0.16) },
   TH: { jawOpen: 0.15, ...both("mouthLowerDown", 0.25) },
-  SS: { jawOpen: 0.07, ...both("mouthStretch", 0.3), ...both("mouthLowerDown", 0.28), ...both("mouthUpperUp", 0.14) },
+  SS: { jawOpen: 0.07, ...both("mouthStretch", 0.3), ...both("mouthLowerDown", 0.24), ...both("mouthUpperUp", 0.12) },
   DD: { jawOpen: 0.16, ...both("mouthLowerDown", 0.25), ...both("mouthUpperUp", 0.12) },
   nn: { jawOpen: 0.15, ...both("mouthLowerDown", 0.2), ...both("mouthUpperUp", 0.1) },
   kk: { jawOpen: 0.17, ...both("mouthLowerDown", 0.18), ...both("mouthStretch", 0.12) },
-  RR: { jawOpen: 0.18, mouthFunnel: 0.3, mouthPucker: 0.22 },
-  CH: { jawOpen: 0.12, mouthFunnel: 0.45, mouthPucker: 0.15 },
+  RR: { jawOpen: 0.16, mouthFunnel: 0.22, mouthPucker: 0.16 },
+  CH: { jawOpen: 0.11, mouthFunnel: 0.28, mouthPucker: 0.12 },
 };
 const NAMES = ["browDown", "browOuterUp", "cheekSquint", "eyeBlink", "eyeLookDown", "eyeLookIn", "eyeLookOut", "eyeLookUp", "eyeSquint", "eyeWide",
   "mouthDimple", "mouthFrown", "mouthLowerDown", "mouthPress", "mouthSmile", "mouthStretch", "mouthUpperUp", "noseSneer"].flatMap((n) => [`${n}Left`, `${n}Right`])
@@ -94,7 +94,7 @@ export class SplatHead {
       return { name, shape: SHAPES[name], from, to, open: 0.55 + 0.45 * Math.min(1, Math.max(0, ...part) / top / 0.8) };
     });
     node.start(start);
-    this.clips.push({ start, end: start + buffer.duration, node, sounds, words: words.map((w, i) => ({ w, at: wtimes[i] })), onWord });
+    this.clips.push({ start, end: start + buffer.duration, node, sounds, loud, words: words.map((w, i) => ({ w, at: wtimes[i] })), onWord });
     this.browGoal = rand(0, 0.35);
   }
 
@@ -117,16 +117,21 @@ export class SplatHead {
     let lipsShut = false;
     for (const c of this.clips) {
       const ms = (heard - c.start) * 1000 + LEAD; // lips move slightly before the sound
-      const s = c.sounds.find((q) => ms >= q.from && ms < q.to);
+      // Start closing for P, B and M a little early, so the lips can meet in time without snapping shut
+      const s = c.sounds.find((q) => q.name === "PP" && ms >= q.from - 45 && ms < q.to) ?? c.sounds.find((q) => ms >= q.from && ms < q.to);
       if (!s) continue;
-      for (const [k, v] of Object.entries(s.shape)) aim[k] = v * (k === "jawOpen" || k.startsWith("mouthLower") || k.startsWith("mouthUpper") ? s.open : 1);
+      // Close smoothly when a held final phoneme trails into silence.
+      const k0 = Math.max(0, Math.floor((ms - LEAD) / 20));
+      const local = Math.max(0, ...c.loud.slice(Math.max(0, k0 - 1), k0 + 4));
+      const voice = s.name === "PP" ? 1 : Math.min(1, local / 0.008);
+      for (const [k, v] of Object.entries(s.shape)) aim[k] = v * voice * (k === "jawOpen" || k.startsWith("mouthLower") || k.startsWith("mouthUpper") ? s.open : 1);
       lipsShut = s.name === "PP";
     }
     // Ease towards each shape. Jaws are heavy and slow, lips are quicker, and P, B and M have to close in time.
     const dt = Math.min(0.1, t - (this.last ?? t));
     this.last = t;
     for (const k of MOVING) {
-      const pace = lipsShut ? 0.022 : k === "jawOpen" ? 0.065 : 0.045;
+      const pace = lipsShut ? 0.03 : k === "jawOpen" ? 0.065 : 0.045;
       this.pose[k] = (this.pose[k] ?? 0) + ((aim[k] ?? 0) - (this.pose[k] ?? 0)) * (1 - Math.exp(-dt / pace));
       x[k] = this.pose[k];
     }

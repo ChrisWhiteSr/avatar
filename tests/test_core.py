@@ -85,7 +85,7 @@ class Knowledge(unittest.TestCase):
 class Turns(unittest.IsolatedAsyncioTestCase):
     async def test_model_switch_isolates_session_and_rejects_unknown(self):
         import server
-        talk = server.Talk(AsyncMock())
+        talk = server.Talk(AsyncMock(headers={}))
         original = talk.session
         with patch.object(talk, "warm", AsyncMock()) as warm:
             await talk.control({"type": "setup", "model": "chatgpt/gpt-6.3-astra"})
@@ -98,7 +98,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
 
     async def test_interrupted_transcription(self):
         import server
-        talk = server.Talk(AsyncMock())
+        talk = server.Talk(AsyncMock(headers={}))
         loop = asyncio.get_running_loop()
         result = loop.create_future()
         with patch.object(server, "speech", Mock()), patch.object(loop, "run_in_executor", return_value=result):
@@ -112,11 +112,11 @@ class Turns(unittest.IsolatedAsyncioTestCase):
     async def _pause_then(self, before_second):
         """First half is interrupted during transcription, then a second half arrives."""
         import server
-        talk = server.Talk(AsyncMock())
+        talk = server.Talk(AsyncMock(headers={}))
         asked = []
 
         class FakeBrain:
-            active = False
+            active, turns, notes = False, 0, []
 
             async def interrupt(self):
                 pass
@@ -161,6 +161,70 @@ class Turns(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
         self.assertIsNone(await pending)
         brain.client.query.assert_not_awaited()
+
+
+class Jobs(unittest.IsolatedAsyncioTestCase):
+    CFG = {"user_name": "Sam", "builders": {"allow": ["sam@github"], "agents": [{"id": "claude", "label": "Claude", "provider": "p", "model": "m"}]}}
+
+    def setUp(self):
+        import builders
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        p = patch.object(builders, "STATE", Path(self.tmp.name) / "s/jobs.json")
+        p.start()
+        self.addCleanup(p.stop)
+        self.mod, self.b = builders, builders.Builders(self.CFG)
+        self.draft = {"request": "Fix it", "title": "--fix", "agent": "claude", "root": self.tmp.name, "project": "P", "turn": 1}
+
+    def test_who_may_start_agents(self):
+        for headers, ok in (({"host": "x.ts.net"}, False), ({"host": "x.ts.net", "tailscale-user-login": "sam@github"}, True),
+                            ({"host": "localhost:1", "tailscale-user-login": "eve@github"}, False), ({"host": "127.0.0.1:8996"}, True)):
+            self.assertEqual(self.b.permits(headers), ok, headers)
+        self.assertFalse(self.mod.Builders({"user_name": "Sam"}).permits({"host": "localhost"}))
+
+    async def test_send_needs_a_later_yes_from_the_user(self):
+        from brain import Brain
+        brain = Brain(self.CFG, Mock(root=Path(self.tmp.name), label="P"))
+        brain.builders, brain.notify, brain.may_build = self.b, AsyncMock(), lambda: True
+        draft, send, _ = (t.handler for t in brain.job_tools())
+        with patch.object(self.b, "send", AsyncMock()) as sent:
+            brain.turns, brain.user_turn = 1, True
+            await draft({"request": "Fix it", "title": "Fix", "target": "topic"})
+            await send({})  # same turn
+            brain.turns, brain.user_turn = 2, False
+            await send({})  # while reading out a report
+            brain.user_turn, brain.may_build = True, lambda: False
+            await send({})  # from a device that isn't allowed
+            sent.assert_not_awaited()
+            brain.may_build = lambda: True
+            await send({})
+            await send({})
+            sent.assert_awaited_once()
+
+    async def test_job_from_start_to_report(self):
+        thread = {"status": "running", "latestRunId": "r1"}
+        calls = []
+
+        async def t3(*args, text=None):
+            calls.append((args, text))
+            return {"threadId": "t1", "thread": dict(thread), "messages": [{"role": "assistant", "text": "All done"}, {"role": "user", "text": "hi"}]}
+
+        with patch.object(self.mod, "t3", t3):
+            await self.b.send(self.draft)
+            self.assertIn("--title=--fix", calls[0][0])
+            self.assertIn(self.tmp.name, calls[0][1])
+            self.assertFalse(await self.b.check())
+            thread["status"] = "completed"
+            self.assertTrue(await self.b.check())
+            again = self.mod.Builders(self.CFG)  # survives a restart
+            self.assertIn("All done", again.news())
+            self.assertIsNone(again.news())
+            await again.send(self.draft)  # continues the same thread
+            self.assertEqual(calls[-1][0][:3], ("thread", "send", "t1"))
+            self.assertFalse(await again.check())  # still the earlier run, not a new result
+            thread.update(latestRunId="r2", waitingForInput=True)
+            self.assertTrue(await again.check())
+            self.assertIn("ask a question", again.news())
 
 
 class Chunks(unittest.TestCase):

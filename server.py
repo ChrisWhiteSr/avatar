@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from brain import Brain
+from builders import Builders
 from subscriptions import SubscriptionBrain
 from knowledge import discover_projects
 from speech import Chunker, Speech
@@ -38,6 +39,7 @@ VOICES = {v["id"]: v for v in CFG.get("voices", [])}
 log = logging.getLogger("avatar")
 ears, mouth = ThreadPoolExecutor(1), ThreadPoolExecutor(1)
 speech = None
+builders = Builders(CFG)
 MODELS = {m["id"]: m for m in CFG["models"]}
 brains: dict[tuple[str, str], Brain] = {}
 brains_lock = asyncio.Lock()
@@ -50,12 +52,34 @@ async def life(app):
     vocab = ", ".join([CFG["name"], *(p["label"] for p in CFG["projects"])])
     speech = await asyncio.to_thread(Speech, CFG["whisper_model"], vocab)
     log.info("ready")
+    watcher = asyncio.create_task(watch_jobs())
     yield
+    watcher.cancel()
     for b in brains.values():
         await b.close()
 
 
 app = FastAPI(lifespan=life)
+
+
+async def watch_jobs():
+    while True:
+        try:
+            if await builders.check() and current:
+                await current.send(type="news")
+        except Exception:
+            log.exception("checking jobs failed")
+        await asyncio.sleep(8)
+
+
+async def show_job(**m):
+    if current:
+        await current.send(type="job", **m)
+
+
+def web_version():
+    """Changes when a file of the page changes, so an open page knows to reload."""
+    return str(max(p.stat().st_mtime_ns for p in (HERE / "web").iterdir() if p.is_file()))
 
 
 async def get_brain(pid, fresh=False):
@@ -66,6 +90,8 @@ async def get_brain(pid, fresh=False):
             project, model = pid
             backend = SubscriptionBrain if "/" in model else Brain
             b = backend(dict(CFG, model=model), projects()[project])
+            b.builders, b.notify = builders, show_job
+            b.may_build = lambda: bool(current and current.may_build)
             await b.start()
             brains[pid] = b
         return brains[pid]
@@ -84,6 +110,7 @@ class Talk:
         self.tasks = set()
         self.epoch = 0
         self.unasked = []  # said by the user, but cut short before Claude got it
+        self.may_build = builders.permits(ws.headers)
         self.scope = 0  # changes with the topic, so old words don't carry over
 
     @property
@@ -143,17 +170,18 @@ class Talk:
             return await self.send(type="nothing")
         await self.reply(turn, text, t0, time.monotonic() - t0)
 
-    async def reply(self, turn, text, t0=None, stt=0.0):
+    async def reply(self, turn, text, t0=None, stt=0.0, news=False):
         t0 = t0 or time.monotonic()
         if turn != self.turn:
             return
         pid, brain, scope = self.session, None, self.scope
-        text = " ".join([*self.unasked, text]).strip()
-        self.unasked.clear()
+        if not news:
+            text = " ".join([*self.unasked, text]).strip()
+            self.unasked.clear()
         question, asked = text, False
-        await self.send(type="you", text=text, turn=turn)
+        await self.send(type="you", text="" if news else text, turn=turn)
         if turn != self.turn:
-            if scope == self.scope:
+            if scope == self.scope and not news:
                 self.unasked.append(question)
             return
         if self.cut_off is not None:
@@ -166,11 +194,17 @@ class Talk:
         chunks = Chunker()
         try:
             brain = await get_brain(pid)
+            if brain.notes:
+                text = "\n".join([*brain.notes, text])
+                brain.notes.clear()
 
             def valid():
                 nonlocal asked
                 is_current = turn == self.turn and brains.get(pid) is brain
-                asked |= is_current
+                if is_current and not asked:
+                    asked = True
+                    brain.user_turn = not news
+                    brain.turns += not news
                 return is_current
 
             async for kind, data in brain.ask(text, valid):
@@ -186,7 +220,7 @@ class Talk:
                     await self.send(type="looking")
                 elif kind == "error":
                     await self.send(type="error", text=data)
-            if not asked and scope == self.scope:
+            if not asked and scope == self.scope and not news:
                 self.unasked.append(question)
             for c in chunks.flush():
                 queue.put_nowait(c)
@@ -227,6 +261,12 @@ class Talk:
             self.epoch = m.get("epoch", 0)
             self.cut_off = str(m.get("heard", ""))[-600:]
             await self.stop()
+        elif kind == "news":  # the page is quiet, so tell what the builders reported
+            if self.may_build and self.project and (text := builders.news()):
+                await self.stop()
+                self.spawn(self.reply(self.turn, text, news=True))
+        elif kind == "job":
+            await self.answer_draft(bool(m.get("send")))
         elif kind == "mic":
             log.info("mic %s", json.dumps({k: str(v)[:200] for k, v in m.items() if k != "type"}))
         elif kind == "setup":
@@ -248,12 +288,30 @@ class Talk:
                 self.voice = VOICES.get(m.get("voice")) or FACES[m["face"]]["voice"]
             self.spawn(self.warm(self.turn, self.session, bool(m.get("fresh"))))
 
+    async def answer_draft(self, send):
+        """The Send and Cancel buttons on a drafted job."""
+        brain = brains.get(self.session)
+        if not (brain and brain.draft and self.may_build):
+            return await self.send(type="job", state="gone")
+        if not send:
+            brain.draft = None
+            brain.notes.append(f"[{CFG['user_name']} pressed Cancel. The drafted job was not sent.]")
+            return await self.send(type="job", state="gone")
+        try:
+            await brain.send_draft()
+            brain.notes.append(f"[{CFG['user_name']} pressed Send. The drafted job has been sent.]")
+        except Exception:
+            log.exception("could not send the job")
+
     async def warm(self, turn, pid, fresh):
         try:
-            await get_brain(pid, fresh)
+            brain = await get_brain(pid, fresh)
             if turn != self.turn:
                 return
             await self.send(type="ready", project=pid[0], model=pid[1])
+            await brain.show_draft()
+            if self.may_build and builders.waiting():
+                await self.send(type="news")
         except Exception as e:
             log.exception("could not open model session")
             if turn != self.turn:
@@ -271,6 +329,7 @@ async def ws(sock: WebSocket):
     await sock.accept()
     old = current
     me = current = Talk(sock)
+    log.info("page connected, may start agents: %s", me.may_build)
     if old:
         await old.stop()
         await old.send(type="replaced")
@@ -295,7 +354,7 @@ async def ws(sock: WebSocket):
 def config():
     items = projects()
     ordered = sorted(items.values(), key=lambda p: (-p.activity_ns(), p.label.casefold(), p.id))
-    return {"models": CFG["models"], "defaultModel": CFG["model"], "name": CFG["name"],
+    return {"version": web_version(), "models": CFG["models"], "defaultModel": CFG["model"], "name": CFG["name"],
             "defaultProject": default_project(items),
             "projects": [{"id": p.id, "label": p.label} for p in ordered], "faces": CFG["faces"],
             "voices": [{k: v[k] for k in ("id", "label", "note")} for v in VOICES.values()]}
