@@ -3,6 +3,8 @@ import os
 import stat
 from pathlib import Path
 
+from transcripts import FOLDER, is_transcript
+
 TEXT = {".md", ".txt", ".py", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".html", ".css", ".yaml", ".yml", ".toml", ".csv", ".sql", ".sh"}
 SKIP = {"node_modules", ".git", ".venv", "venv", "__pycache__", "dist", "build", "vendor", ".next"}
 SECRET = ("secret", "credential", "password", "token", "apikey", "api_key", "private_key")
@@ -21,7 +23,7 @@ class Project:
             latest = self.root.lstat().st_mtime_ns
             with os.scandir(self.root) as entries:
                 for entry in entries:
-                    if entry.name.startswith(".") or entry.name in SKIP or entry.is_symlink():
+                    if entry.name.startswith(".") or entry.name in SKIP or entry.name == FOLDER or entry.is_symlink():
                         continue
                     try:
                         latest = max(latest, entry.stat(follow_symlinks=False).st_mtime_ns)
@@ -38,6 +40,8 @@ class Project:
         """True for ordinary text files that really live inside the project."""
         if not p.is_relative_to(self.root) or p.suffix.lower() not in TEXT:
             return False
+        if is_transcript(p.relative_to(self.root).parts):
+            return False  # our own past talks would crowd out the project
         for part in p.relative_to(self.root).parts:
             name = part.lower().replace("-", "_")
             if (part in SKIP or part.startswith(".") or "\x00" in part

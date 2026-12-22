@@ -23,7 +23,7 @@ End with a plain summary of at most three sentences: it will be read aloud to {u
 """
 SELF = """
 This job is about the avatar app itself, which {user} is talking through right now. Read README.md first. Other agents may be working here too, so check git status and don't disturb changes you didn't make.
-Test on a spare copy (AVATAR_PORT and AVATAR_STATE set to other values), never on the live port. Commit your work locally. Don't push: the GitHub repo is public.
+Test on a spare copy (AVATAR_PORT, AVATAR_STATE and AVATAR_TRANSCRIPTS set to other values), never on the live port. Commit your work locally. Don't push: the GitHub repo is public.
 The page reloads itself when files in web/ change. If you changed Python or config.yaml, run `systemctl --user restart avatar` once, as your very last step.
 """
 HOME = """

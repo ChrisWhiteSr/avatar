@@ -36,7 +36,7 @@ header{position:fixed;top:calc(10px + env(safe-area-inset-top));right:12px;z-ind
 #settings{inset:auto;top:calc(70px + env(safe-area-inset-top));right:12px;width:min(24rem,calc(100vw - 24px));max-height:calc(100dvh - 90px);overflow:auto;margin:0;padding:18px;border:1px solid var(--line);border-radius:14px;background:#171b1d;color:var(--ink);box-shadow:0 12px 40px #0008}
 #settings label{display:block;margin-bottom:14px;color:var(--dim);font-size:15px}
 #settings label[hidden]{display:none}
-#settings select,#fresh{display:block;width:100%;min-height:54px;font-size:18px}
+#settings select,#fresh,#past{display:block;width:100%;min-height:54px;font-size:18px}
 #settings select{margin-top:5px;background:#23282b}
 #job{pointer-events:auto;width:100%;max-width:34rem;margin:0 0 8px;padding:14px 16px;border:1px solid var(--go);border-radius:12px;background:#171b1df2;text-align:left}
 #job[hidden]{display:none}
@@ -46,3 +46,15 @@ header{position:fixed;top:calc(10px + env(safe-area-inset-top));right:12px;z-ind
 #jobButtons[hidden]{display:none}
 #jobSend{background:var(--go);color:#20180a;border-color:transparent;font-weight:600}
 .quiet #you,.quiet #said.speech{display:none}
+#past{margin-top:10px}
+#talks{width:min(46rem,calc(100vw - 24px));height:min(48rem,calc(100dvh - 24px));padding:0;border:1px solid var(--line);border-radius:14px;background:#171b1d;color:var(--ink)}
+#talks[open]{display:flex;flex-direction:column}
+#talks::backdrop{background:#0009}
+#talksBar{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+#talksBar h2{flex:1;min-width:0;margin:0;font-size:17px;overflow-wrap:anywhere}
+#talksBody{flex:1;overflow:auto;padding:16px}
+.talk{display:block;width:100%;margin-bottom:10px;padding:12px 14px;text-align:left}
+.talk b,.talk span{display:block;overflow-wrap:anywhere}
+.talk span{margin-top:4px;color:var(--dim);font-size:14px}
+#talksBody h3{margin:0 0 4px;font-size:14px;color:var(--go)}
+#talksBody section p{margin:0 0 20px;white-space:pre-wrap;overflow-wrap:anywhere}

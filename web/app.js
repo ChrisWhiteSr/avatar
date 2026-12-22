@@ -100,6 +100,7 @@ function handle(m) {
   else if (m.type === "you") { turn = m.turn ?? turn; head.stopSpeaking(); $("you").textContent = m.text; $("said").textContent = spoken = ""; thinking = true; }
   else if (m.type === "news") news = true;
   else if (m.type === "job") showJob(m);
+  else if (m.type === "notice") notice(m.text);
   else if (m.type === "looking") thinking = "looking";
   else if (m.type === "nothing") thinking = false;
   else if (m.type === "say") {
@@ -302,6 +303,45 @@ $("faces").onchange = async () => {
   await loadFace($("faces").value); setup();
 };
 $("fresh").onclick = () => { $("settings").hidePopover(); $("you").textContent = $("said").textContent = ""; setup(true); };
+
+// ---------- past conversations ----------
+const el = (tag, text, cls = "") => Object.assign(document.createElement(tag), { textContent: text, className: cls });
+const ask = (path, q) => fetch(`${path}?${new URLSearchParams({ project: $("project").value, ...q })}`, { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error(r.status); return r; });
+const modelName = (id) => cfg.models?.find((m) => m.id === id)?.label ?? id;
+async function listTalks() {
+  $("talksBack").hidden = true;
+  $("talksTitle").textContent = `Past conversations: ${$("project").selectedOptions[0].text}`;
+  $("talksBody").replaceChildren();
+  try {
+    const all = await (await ask("transcripts")).json();
+    $("talksBody").replaceChildren(...all.map((t) => {
+      const b = el("button", "", "talk");
+      b.type = "button";
+      b.append(el("b", t.first || "No words yet"), el("span", `${t.date}, ${modelName(t.model)}`));
+      b.onclick = () => openTalk(t);
+      return b;
+    }));
+    if (!all.length) $("talksBody").append(el("p", "Nothing saved for this topic yet. Conversations appear here as soon as you start talking."));
+  } catch { $("talksBody").replaceChildren(el("p", "Could not load the conversations. Try again.")); }
+}
+async function openTalk(t) {
+  try {
+    const text = await (await ask("transcript", { name: t.name })).text();
+    $("talksBack").hidden = false;
+    $("talksTitle").textContent = `${t.date}, ${modelName(t.model)}`;
+    // Only plain text goes on the page, never HTML from the file
+    const parts = text.split(/^## /m).slice(1).map((s) => {
+      const cut = s.indexOf("\n"), box = el("section", "");
+      box.append(el("h3", s.slice(0, cut)), el("p", s.slice(cut).trim()));
+      return box;
+    });
+    $("talksBody").replaceChildren(...parts);
+    $("talksBody").scrollTop = 0;
+  } catch { $("talksBody").replaceChildren(el("p", "Could not open that conversation. Try again.")); }
+}
+$("past").onclick = () => { $("settings").hidePopover(); $("talks").showModal(); listTalks(); };
+$("talksBack").onclick = listTalks;
+$("talksClose").onclick = () => $("talks").close();
 document.addEventListener("visibilitychange", () => document.hidden && !speaking() ? head?.stop() : head?.start());
 
 const kind = () => cfg.faces.find((f) => f.id === $("faces").value).kind;

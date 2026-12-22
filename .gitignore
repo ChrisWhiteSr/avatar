@@ -15,6 +15,7 @@ credentials*
 # Private to this machine: settings, plans and pictures that name real projects
 config.yaml
 *.local.*
+/transcripts/
 avatar-meeting-agent-goals.md
 portraits/b.png
 portraits/options.jpg

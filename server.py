@@ -12,11 +12,12 @@ import numpy as np
 import uvicorn
 import yaml
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from brain import Brain
 from builders import Builders
+import transcripts
 from subscriptions import SubscriptionBrain
 from knowledge import discover_projects
 from speech import Chunker, Speech
@@ -95,6 +96,7 @@ async def get_brain(pid, fresh=False):
             b = backend(dict(CFG, model=model), projects()[project])
             b.builders, b.notify = builders, show_job
             b.may_build = lambda: bool(current and current.may_build)
+            b.transcript = transcripts.Transcript(b.project, model, CFG["user_name"], CFG["name"])
             await b.start()
             brains[pid] = b
         return brains[pid]
@@ -181,7 +183,7 @@ class Talk:
         if not news:
             text = " ".join([*self.unasked, text]).strip()
             self.unasked.clear()
-        question, asked = text, False
+        question, asked, problem = text, False, ""
         await self.send(type="you", text="" if news else text, turn=turn)
         if turn != self.turn:
             if scope == self.scope and not news:
@@ -208,9 +210,17 @@ class Talk:
                     asked = True
                     brain.user_turn = not news
                     brain.turns += not news
+                    if not news:
+                        brain.transcript.question(question)
                 return is_current
 
             async for kind, data in brain.ask(text, valid):
+                if kind == "text":
+                    brain.transcript.answer(data)
+                elif kind == "tool":
+                    brain.transcript.pause()
+                elif kind == "error":
+                    problem = data
                 if turn != self.turn:
                     continue  # interrupted: let the session finish this turn quietly
                 if kind == "text":
@@ -229,6 +239,7 @@ class Talk:
                 queue.put_nowait(c)
         except Exception as e:
             log.exception("model session failed")
+            problem = "The model session was lost"
             if brain and brains.get(pid) is brain:
                 brains.pop(pid)
                 await brain.close()
@@ -236,6 +247,10 @@ class Talk:
                 return
             await self.send(type="error", text=f"Lost the model session ({type(e).__name__}). Try again.")
         finally:
+            if asked:
+                brain.transcript.end(problem or ("interrupted" if turn != self.turn else ""))
+                if brain.transcript.failed and turn == self.turn:
+                    await self.send(type="notice", text="This conversation could not be saved. The server log says why.")
             queue.put_nowait(None)
             await voice
         if turn == self.turn:
@@ -361,6 +376,19 @@ def config():
             "defaultProject": default_project(items),
             "projects": [{"id": p.id, "label": p.label} for p in ordered], "faces": CFG["faces"],
             "voices": [{k: v[k] for k in ("id", "label", "note")} for v in VOICES.values()]}
+
+
+@app.get("/transcripts")
+def transcript_list(project: str):
+    p = projects().get(project)
+    return transcripts.listing(p) if p else JSONResponse([], 404)
+
+
+@app.get("/transcript")
+def transcript_text(project: str, name: str):
+    p = projects().get(project)
+    text = transcripts.read(p, name) if p else None
+    return PlainTextResponse("No such conversation" if text is None else text, 404 if text is None else 200, {"Cache-Control": "no-store"})
 
 
 @app.get("/")

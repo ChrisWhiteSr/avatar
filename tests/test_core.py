@@ -82,6 +82,77 @@ class Knowledge(unittest.TestCase):
         self.assertNotIn("KEY", self.p.search("tutor"))
 
 
+class Transcripts(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("AVATAR_TRANSCRIPTS", None)
+        self.p = Project("p", "P", self.tmp.name)
+
+    def talk(self):
+        import transcripts
+        return transcripts, transcripts.Transcript(self.p, "google/m 1", "Sam", "Ava")
+
+    def test_written_as_it_happens(self):
+        ts, t = self.talk()
+        self.assertEqual(ts.listing(self.p), [])
+        t.question("What is this?")
+        name = ts.listing(self.p)[0]["name"]
+        self.assertIn("What is this?", ts.read(self.p, name))
+        for piece in (" ", "A tu", "tor."):
+            t.answer(piece)
+        self.assertIn("A tutor.", ts.read(self.p, name))  # before the answer has ended
+        t.pause()
+        t.answer("It teaches.")
+        t.end("interrupted")
+        t.question("Go on")
+        t.end("Lost")
+        text = ts.read(self.p, name)
+        self.assertIn("- Model: google/m 1\n", text)
+        self.assertRegex(text, r"(?s)## Sam, .*What is this\?.*## Ava, .*A tutor\.\n\nIt teaches\.\n\n\*\(interrupted\)\*\n\n## Sam, .*Go on\n\n## Ava, .*\(Lost\)")
+        self.assertEqual([(x["first"], x["model"]) for x in ts.listing(self.p)], [("What is this?", "google/m 1")])
+        self.talk()[1].question("Another")
+        self.assertEqual(len(ts.listing(self.p)), 2)
+
+    def test_kept_from_the_model_and_git(self):
+        import subprocess
+        ts, t = self.talk()
+        d = self.p.root / "transcripts"
+        d.mkdir()
+        (d / "interview.md").write_text("zebra interview")
+        before = self.p.activity_ns()
+        t.question("zebra crossing")
+        rel = f"transcripts/{t.path.name}"
+        self.assertTrue(self.p.read(rel).startswith("No readable file"))
+        self.assertIn("interview", self.p.search("zebra"))
+        self.assertNotIn("crossing", self.p.search("zebra") + self.p.brief())
+        self.assertEqual(self.p.activity_ns(), before)
+        subprocess.run(["git", "init", "-q", self.tmp.name], check=True)
+        out = subprocess.run(["git", "-C", self.tmp.name, "status", "--porcelain", "-uall"], capture_output=True, text=True).stdout
+        self.assertEqual(out.split(), ["??", "transcripts/interview.md"])
+
+    def test_opens_only_transcripts(self):
+        ts, t = self.talk()
+        t.question("Hi")
+        (self.p.root / "secret.md").write_text("no")
+        os.symlink(self.p.root / "secret.md", self.p.root / "transcripts/avatar-link.md")
+        for name in ("../secret.md", "avatar-/../../secret.md", "avatar-link.md", ".gitignore", ""):
+            self.assertIsNone(ts.read(self.p, name), name)
+        self.assertEqual(len(ts.listing(self.p)), 1)
+
+    def test_a_folder_that_leads_elsewhere_is_refused(self):
+        ts, t = self.talk()
+        with tempfile.TemporaryDirectory() as other:
+            os.symlink(other, self.p.root / "transcripts")
+            t.question("Hi")
+            t.end()
+            self.assertTrue(t.failed)
+            self.assertEqual(os.listdir(other), [])
+
+
 class Turns(unittest.IsolatedAsyncioTestCase):
     async def test_model_switch_isolates_session_and_rejects_unknown(self):
         import server
@@ -116,7 +187,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         asked = []
 
         class FakeBrain:
-            active, turns, notes = False, 0, []
+            active, turns, notes, transcript = False, 0, [], Mock(failed=False)
 
             async def interrupt(self):
                 pass

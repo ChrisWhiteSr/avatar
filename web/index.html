@@ -25,6 +25,7 @@
     <label id="bargein" class="check"><input id="barge" type="checkbox" checked> Let me interrupt by speaking</label>
     <label class="check"><input id="words" type="checkbox"> Show the words we say</label>
     <button id="fresh" type="button">New conversation</button>
+    <button id="past" type="button">Past conversations</button>
   </div>
 </header>
 <main>
@@ -36,6 +37,10 @@
   <p id="you" aria-live="polite"></p>
   <p id="said"></p>
 </main>
+<dialog id="talks" aria-labelledby="talksTitle">
+  <div id="talksBar"><button id="talksBack" type="button" hidden>Back</button><h2 id="talksTitle"></h2><button id="talksClose" type="button">Close</button></div>
+  <div id="talksBody"></div>
+</dialog>
 <footer>
   <p id="status" role="status">Loading the face</p>
   <div id="bar">
