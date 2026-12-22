@@ -3,7 +3,7 @@ name = "avatar"
 version = "0.1.0"
 description = "Personal talking avatar: Claude on a subscription, with a 3D face in the browser"
 requires-python = ">=3.12,<3.13"
-dependencies = ["fastapi", "uvicorn[standard]", "claude-agent-sdk", "faster-whisper", "kokoro", "soundfile", "numpy", "pyyaml", "torch>=2.6,<2.9", "en-core-web-sm"]
+dependencies = ["fastapi", "uvicorn[standard]", "claude-agent-sdk", "faster-whisper", "kokoro", "soundfile", "numpy", "pyyaml", "torch>=2.6,<2.9", "psutil", "num2words", "en-core-web-sm"]
 
 [[tool.uv.index]]
 name = "pytorch-cpu"

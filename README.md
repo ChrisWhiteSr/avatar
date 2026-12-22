@@ -17,7 +17,8 @@ Made for one person on a private network. It has no login, so do not put it on t
 - `brain.py`: one open Claude session per project, signed in with the Claude plan. API key variables are removed on purpose
 - `knowledge.py`: read-only access to the selected folder under `~/Code`. Skips hidden files, `.env` files and names that look like secrets
 - `builders.py`: hands jobs to coding agents in T3 Code and reports back
-- `transcripts.py`: saves conversations as Markdown and lists them for the page
+- `transcripts.py`: saves conversations as Markdown, lists them for the page and searches them
+- `health.py`: how both computers are doing
 - `speech.py`: speech to text, text to speech, sentence splitting
 - `remote_speech.py`: optional. Sends speech to a graphics card on another machine, and uses this one whenever that fails. See [SPEECH.md](SPEECH.md)
 - `engines.py`, `align.py`: the larger voice models on that graphics card, and the timing of their words and mouth shapes
@@ -35,9 +36,13 @@ The next drawing starts on a blank board. Only the spoken explanation goes into 
 
 Each conversation is written as it happens to `transcripts/avatar-<date>-<model>.md` inside its topic's folder, with the date, the model,
 every question and every answer. "Past conversations" in the settings menu lists them for the current topic and opens them.
-"New conversation", a change of model or a restart starts a new file. The avatar itself starts fresh then: it does not remember old files.
+"New conversation", a change of model or a restart starts a new file. The avatar itself starts fresh then.
 
-- They are kept out of the brief, the search and read tools, and the topic order
+Claude models can look back: ask "what did we decide about the logo last week?" They search the files for the current topic only.
+A model sees only conversations held with the same company's models, so what you told ChatGPT or Gemini is not passed to Claude.
+Set `share_talks: true` in `config.yaml` to lift that. ChatGPT and Google models cannot look back, since they have no tools here.
+
+- They are kept out of the brief, the project search and read tools, web searches, and the topic order
 - A `.gitignore` in the folder keeps them out of Git, since a project may be public
 - The page has no login, so anyone who can open it can read them
 - To remove one, delete its file
@@ -97,6 +102,11 @@ It uses the search built into the Claude plan, so there is no key and no separat
 
 ChatGPT and Google models do not have it yet: they run in closed boxes that answer in one go. Both CLIs have a search of their own, which would need switching on
 in `subscriptions.py`, but it runs on their side, so the query check above could not be applied.
+
+## Health check
+
+Ask a Claude model "how are you running?" or "is your voice on the graphics card?" It reads the processor, memory and graphics card use of
+this computer and the speech computer, whether speech last ran there or fell back, and the latest log lines (`health.py`). The checks are fixed and read-only.
 
 ## Get things built by talking
 

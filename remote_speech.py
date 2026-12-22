@@ -3,6 +3,7 @@ import base64
 import json
 import logging
 import socket
+import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -63,8 +64,8 @@ class RemoteSpeech:
             client.close()
             raise
 
-    def _request(self, operation, payload):
-        client, response = self._open(operation, payload, 1)
+    def _request(self, operation, payload, timeout=1):
+        client, response = self._open(operation, payload, timeout)
         try:
             result = json.loads(response.read(16_000_000))
         finally:
@@ -112,6 +113,25 @@ class RemoteSpeech:
         except Exception as exc:
             logging.warning("Could not prepare %s (%s)", engine, type(exc).__name__)
         return {"state": "failed", "problem": "the speech computer can't be reached"}
+
+    def health(self):
+        """The worker's own report, or a sentence on why there is none."""
+        try:
+            result = self._request("health", {}, 6)
+            if {"running", "engine", "computer", "log"} <= set(result):
+                return result
+        except Exception as exc:
+            logging.info("no health report from the speech computer (%s)", type(exc).__name__)
+        host = urlsplit(self.url).hostname
+        try:
+            out = subprocess.run(["tailscale", "status", "--json"], capture_output=True, timeout=4)
+            peers = json.loads(out.stdout).get("Peer", {}).values()
+            peer = next(p for p in peers if host in p["TailscaleIPs"] or host.split(".")[0] == p["DNSName"].split(".")[0])
+            if not peer["Online"]:
+                return "switched off or not on the private network"
+            return "switched on, but its speech program does not answer. It may have been turned off to free the graphics card"
+        except Exception:
+            return "its speech program does not answer"
 
     def say(self, text, engine, voice, stop):
         """Speak with one of the larger voice models. Yields pieces of the sentence, each with the text left after it.

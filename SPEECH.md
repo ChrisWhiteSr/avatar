@@ -8,13 +8,13 @@ Long utterances may therefore finish on CPU. The worker hears and speaks at
 the same time, but does one of each, and returns 503 when busy. The larger
 voice models have their own deadlines, in `WAIT` in remote_speech.py.
 
-On a trusted GPU machine, copy speech.py and speech_worker.py into a private
+On a trusted GPU machine, copy speech.py, speech_worker.py and health.py into a private
 directory. Use Python 3.12 and a CUDA-compatible driver. For example on Linux
 with uv and CUDA 12:
 
 ```sh
 uv venv --python 3.12
-uv pip install torch==2.8.0 kokoro==0.9.4 faster-whisper==1.2.1 transformers==5.27.1 fastapi uvicorn https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+uv pip install torch==2.8.0 kokoro==0.9.4 faster-whisper==1.2.1 transformers==5.27.1 psutil fastapi uvicorn https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
 umask 077
 openssl rand -hex 32 > speech.key
 export LD_LIBRARY_PATH=$(echo .venv/lib/python*/site-packages/nvidia/*/lib | tr ' ' :)
@@ -44,7 +44,7 @@ the Linux setup. The CUDA wheel is large and needs a compatible driver.
 ```bat
 uv venv --python 3.12
 uv pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128
-uv pip install kokoro==0.9.4 faster-whisper==1.2.1 transformers==5.27.1 fastapi uvicorn https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+uv pip install kokoro==0.9.4 faster-whisper==1.2.1 transformers==5.27.1 psutil fastapi uvicorn https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
 set "PATH=%CD%\.venv\Lib\site-packages\torch\lib;%PATH%"
 .venv\Scripts\python.exe speech_worker.py base.en
 ```

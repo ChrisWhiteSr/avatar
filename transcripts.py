@@ -128,3 +128,31 @@ def read(project, name):
             return f.read()
     except OSError:
         return None
+
+
+def provider(model):
+    """Who runs a model: chatgpt/..., google/..., or Claude."""
+    return model.split("/")[0] if "/" in model else "claude"
+
+
+def shared(project, model, everyone=False):
+    """The saved conversations a model may look back at: this topic's, held with the same company's models unless everyone is set."""
+    return [t for t in listing(project) if everyone or (t["model"] and provider(t["model"]) == provider(model))]
+
+
+def search(project, talks, words, limit=8):
+    """The conversations with most of the words, newest first among equals, with the best passages. Without words, just the list."""
+    words = [w for w in re.findall(r"\w+", words.lower()) if len(w) > 2]
+    hits = []
+    for t in talks:
+        if not words:
+            hits.append((0, t, [t["first"]]))
+            continue
+        parts = [" ".join(p.split()) for p in re.split(r"^## ", read(project, t["name"]) or "", flags=re.M)[1:]]
+        scored = sorted(((sum(w in p.lower() for w in words), -i, p) for i, p in enumerate(parts)), reverse=True)[:3]
+        if scored and scored[0][0]:
+            whole = " ".join(parts).lower()
+            hits.append((sum(w in whole for w in words), t, [p[:300] for n, _, p in scored if n]))
+    hits.sort(key=lambda h: -h[0])
+    more = f"\n({len(hits) - limit} more)" if len(hits) > limit else ""
+    return "\n".join(f"{t['name']} ({t['date']})\n" + "\n".join(f"  {p}" for p in ps) for _, t, ps in hits[:limit]) + more or "No earlier conversation found."

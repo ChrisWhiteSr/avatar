@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 
 from brain import Brain
 from builders import Builders
+import health
 import transcripts
 from subscriptions import SubscriptionBrain
 from knowledge import discover_projects
@@ -104,6 +105,7 @@ async def get_brain(pid, fresh=False):
             b.builders, b.notify = builders, show_job
             b.may_build = lambda: bool(current and current.may_build)
             b.transcript = transcripts.Transcript(b.project, model, CFG["user_name"], CFG["name"])
+            b.health = lambda: health.report(speech, current.engine if current else "kokoro", current.engine_note if current else "")
             await b.start()
             brains[pid] = b
         return brains[pid]
@@ -483,4 +485,5 @@ app.mount("/", Page(directory=HERE / "web"))
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    logging.getLogger().addHandler(health.Remember())
     uvicorn.run(app, host=CFG["host"], port=int(os.environ.get("AVATAR_PORT", CFG["port"])), ws_max_size=16_000_000, log_level="warning")

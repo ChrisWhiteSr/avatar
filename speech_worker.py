@@ -7,6 +7,7 @@ import logging
 import secrets
 import sys
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
+import health
 from speech import Speech
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -32,6 +34,9 @@ async def run(operation: str, request: Request):
     data = await request.json()
     if operation in busy:
         return await run_in_threadpool(infer, operation, data)
+    if operation == "health":
+        return {"running": time.time() - health.started, "engine": engines.name if engines and engines.model else None,
+                "computer": await run_in_threadpool(health.computer), "log": list(health.recent)[-10:]}
     if operation not in ("prepare", "say") or not engines:
         raise HTTPException(404)
     try:
@@ -76,6 +81,7 @@ async def say(data):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    logging.getLogger().addHandler(health.Remember())
     for noisy in ("httpx", "faster_whisper"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     token = Path("speech.key").read_text().strip()

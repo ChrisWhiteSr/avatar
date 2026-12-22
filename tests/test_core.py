@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+import transcripts
 from knowledge import Project, discover_projects
 from speech import RATE, Chunker, sounds
 
@@ -394,6 +395,71 @@ class WebSearch(unittest.IsolatedAsyncioTestCase):
         b.searches = 0
         await draft(job)
         self.assertIsNotNone(b.draft)
+
+
+class PastTalks(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.p = Project("p", "P", Path(self.tmp.name))
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("AVATAR_TRANSCRIPTS", None)
+        for model, words in (("claude-sonnet-5-6", "We settled on the purple logo"), ("claude-opus-5-6", "The logo can wait"), ("chatgpt/gpt-6.3-astra", "A purple secret for the other company")):
+            t = transcripts.Transcript(self.p, model, "Friend", "Ava")
+            t.question(words)
+            t.answer("Noted.")
+            t.end()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_found_by_words_and_kept_to_one_company(self):
+        mine = transcripts.shared(self.p, "claude-haiku-5-5")
+        self.assertEqual(len(mine), 2)
+        found = transcripts.search(self.p, mine, "purple logo")
+        self.assertLess(found.index("settled"), found.index("can wait"))
+        self.assertNotIn("secret", found)
+        self.assertEqual(len(transcripts.shared(self.p, "chatgpt/other")), 1)
+        self.assertEqual(len(transcripts.shared(self.p, "claude-haiku-5-5", everyone=True)), 3)
+        self.assertIn("No earlier", transcripts.search(self.p, mine, "zebra"))
+        self.assertIn("settled", transcripts.search(self.p, mine, ""))
+
+    async def test_the_tools_open_only_what_was_listed(self):
+        from brain import Brain
+        b = Brain({"name": "Ava", "user_name": "Friend", "model": "claude-haiku-5-5"}, self.p)
+        b.health = AsyncMock(return_value="all well")
+        with patch.object(b, "_connect", AsyncMock()):
+            await b.start()
+        self.addAsyncCleanup(b.close)
+        tool = {t.name: t.handler for t in b.checks}
+        text = lambda r: r["content"][0]["text"]
+        by_model = {t["model"]: t["name"] for t in transcripts.listing(self.p)}
+        self.assertIn("purple logo", text(await tool["read_talk"]({"name": by_model["claude-sonnet-5-6"], "start": 1})))
+        for name in (by_model["chatgpt/gpt-6.3-astra"], "../README.md", "nothing.md"):
+            self.assertEqual(text(await tool["read_talk"]({"name": name, "start": 1})), "No such conversation.")
+        self.assertIn("purple logo", b.private)  # so it stays out of web searches
+        self.assertEqual(text(await tool["system_health"]({})), "all well")
+
+
+class Health(unittest.IsolatedAsyncioTestCase):
+    async def test_says_where_speech_runs(self):
+        import health
+        far = {"running": 7200, "engine": "qwen", "computer": ["graphics card X: 5% busy"], "log": ["loaded"]}
+        text = await health.report(Mock(health=lambda: far, working=True), "qwen", "")
+        for part in ("processor", "graphics card, ", "running for 2.0 hours", "X: 5% busy", "loaded: qwen"):
+            self.assertIn(part.rstrip(", "), text)
+        text = await health.report(Mock(health=lambda: "switched off", working=False), "kokoro", "Speaking with Kokoro")
+        self.assertIn("fell back to this computer's processor", text)
+        self.assertIn("switched off", text)
+
+    def test_remembers_problems_but_not_noise(self):
+        import health, logging
+        h = health.Remember()
+        health.recent.clear()
+        for level, msg in ((logging.INFO, "mic x"), (logging.WARNING, "Speech worker unavailable"), (logging.INFO, "turn times {}")):
+            h.emit(logging.LogRecord("avatar", level, "", 0, msg, None, None))
+        self.assertEqual([r.split(" ", 1)[1] for r in health.recent], ["INFO mic x", "WARNING Speech worker unavailable"])
 
 
 def beeps(*spans, end):
