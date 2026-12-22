@@ -28,8 +28,8 @@ Made for one person on a private network. It has no login, so do not put it on t
 
 Copy the `panel` block from `config.example.yaml` into your private `config.yaml` and restart the server.
 The supporter uses the top-level `name`. Give the skeptic a distinct name. Pick a TalkingHead face for the skeptic.
-The supporter can use a splat or TalkingHead. Each role has a Kokoro `voice` and a `designed` voice for Qwen.
-The voice model picker applies to both.
+The supporter can use a splat or TalkingHead. The skeptic has a Kokoro `voice` and a `designed` voice for Qwen.
+The supporter speaks with the voice you picked for its face. The voice model picker applies to both.
 
 On a desktop, open Settings and turn on **Three-way conversation**. Drag the skeptic window to the second screen.
 If the window was blocked or closed, use **Open second window** in Settings. Keep the main page open.
@@ -38,7 +38,8 @@ It holds the microphone, plays both voices and runs the only server connection.
 Speak or type once. The supporter answers and the skeptic challenges the idea. Each can respond once more.
 Either can pass. Start with “Blair, what could go wrong?” to give Blair the first word.
 The other speaker can add one point. Type to interrupt immediately or speak with interruption enabled.
-The app checks transcribed speech against recent playback before cutting in, so a spoken interruption takes a moment.
+When it hears a voice, the app turns the speakers down. If the voice goes on, it was you and the avatars stop. If it was only
+their own sound in the microphone, it is gone too, and the volume comes back. What was heard is also compared with what was just said.
 
 The two model sessions share open projects. Only the supporter handles jobs and reads builder reports.
 The server waits for playback before passing words to the next speaker. Past conversations shows the human and

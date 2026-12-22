@@ -272,8 +272,7 @@ class Talk:
         if scope != self.scope:
             return
         if self.duo:
-            if turn == self.turn:
-                await self.send(type="candidate", text=text or "")
+            await self.send(type="candidate", text=text or "")  # even if they have spoken again since
             return
         if turn != self.turn:
             # They paused, then carried on. Keep the first part for the next question.
@@ -496,7 +495,7 @@ class Talk:
         loop = asyncio.get_running_loop()
         if self.engine != "kokoro":
             stop = Stop()
-            pieces = speech.say(text, self.engine, role["designed"] if role else self.designed, stop)
+            pieces = speech.say(text, self.engine, (role or {}).get("designed") or self.designed, stop)
             ask = None
             try:
                 while True:
@@ -517,7 +516,7 @@ class Talk:
             finally:
                 stop.set()
                 loop.run_in_executor(mouth, finish, pieces)
-        a = await loop.run_in_executor(mouth, speech.speak, text, VOICES.get(role["voice"], role["voice"]) if role else self.voice)
+        a = await loop.run_in_executor(mouth, speech.speak, text, VOICES.get(v, v) if (v := (role or {}).get("voice")) else self.voice)
         if a:
             yield a
 
@@ -545,7 +544,7 @@ class Talk:
         elif kind == "candidate" and self.duo:
             text = m["text"].strip()
             recent = self.recent if time.monotonic() - self.last_audio < 5 else ""
-            if text and not any(panel.echo(text, phrase) for phrase in (m["heard"], recent, recent + " " + m["heard"])):
+            if text and not any(panel.echo(text, phrase, bool(self.floor)) for phrase in (m["heard"], recent, recent + " " + m["heard"])):
                 await self.send(type="accepted", text=text)
             else:
                 await self.send(type="ignored")

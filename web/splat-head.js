@@ -52,6 +52,8 @@ export class SplatHead {
     this.el = el;
     this.getState = getState; // Idle, Listening, Thinking or Responding: picks the body movement
     this.audioCtx = new AudioContext({ sampleRate: 24000 });
+    this.volume = this.audioCtx.createGain();
+    this.volume.connect(this.audioCtx.destination);
     this.clips = [];
     this.pose = {};
     this.nextBlink = 2;
@@ -141,6 +143,9 @@ export class SplatHead {
   start() {}
   stop() {}
 
+  // Same call as TalkingHead's. There is no background sound here
+  setMixerGain(speech, _background = null, seconds = 0) { this.volume.gain.setTargetAtTime(speech, this.audioCtx.currentTime, seconds / 3 || 0.001); }
+
   speakAudio({ audio, words, wtimes, shapes = [] }, _opt, onWord) {
     const ctx = this.audioCtx, pcm = new Int16Array(audio[0]);
     if (!pcm.length) return;
@@ -148,7 +153,7 @@ export class SplatHead {
     const buffer = ctx.createBuffer(1, pcm.length, 24000), out = buffer.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) out[i] = pcm[i] / 32768;
     const node = ctx.createBufferSource();
-    node.buffer = buffer; node.connect(ctx.destination);
+    node.buffer = buffer; node.connect(this.volume);
     const start = Math.max(ctx.currentTime + 0.03, ...this.clips.map((c) => c.end));
     // Loud syllables open the mouth wider than quiet ones.
     const step = 480, loud = Array.from({ length: Math.ceil(out.length / step) }, (_, k) => Math.sqrt(out.subarray(k * step, (k + 1) * step).reduce((a, x) => a + x * x, 0) / step));

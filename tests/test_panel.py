@@ -56,6 +56,27 @@ class Panel(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(panel.echo("That would cost ten dollars per day", heard))
         for text in ("wait", "stop", "ten dollars a day", "stop that would cost ten dollars a day"):
             self.assertFalse(panel.echo(text, heard))
+        # While the speakers are on, a piece of the very same words is more likely echo than a quote
+        self.assertTrue(panel.echo("ten dollars a day", heard, True))
+        self.assertTrue(panel.echo("Wait a minute", heard, True))
+        for text in ("wait", "stop", "no, ten dollars a day is fine", "ten dollars"):
+            self.assertFalse(panel.echo(text, heard, True))
+
+    async def test_permission(self):
+        for text in ("yes", "Yeah, go ahead and send that.", "Ava, yes please", "Okay, send it.", "Sure."):
+            self.assertTrue(panel.permission(text, True, "Ava"), text)
+        for text in ("Yes, but wait", "What does Blair think?", "No", "Blair says yes", "Yes, don’t send it"):
+            self.assertFalse(panel.permission(text, True, "Ava"), text)
+        for text in ("Have Astra look at the login page", "I'd like you to build that", "Send a job to Claude"):
+            self.assertTrue(panel.permission(text, False, "Ava"), text)
+        self.assertFalse(panel.permission("What do you two think of the price?", False, "Ava"))
+
+    async def test_a_pause_loses_no_words(self):
+        self.t.send, self.t.scope = AsyncMock(), 0
+        with patch.object(server, "speech", Mock(hear=lambda *a: "the second half")):
+            self.t.turn = 5
+            await self.t.heard(3, b"xx")
+        self.t.send.assert_awaited_with(type="candidate", text="the second half")
 
     async def test_round(self):
         await self.start_round()
@@ -129,7 +150,7 @@ class Panel(unittest.IsolatedAsyncioTestCase):
         await self.start_round()
         self.t.send = AsyncMock()
         spoken = "One two three four five six"
-        for text, kind in ((spoken, "ignored"), ("stop", "accepted"), ("three four five", "accepted")):
+        for text, kind in ((spoken, "ignored"), ("stop", "accepted"), ("three four five", "ignored"), ("three four", "accepted")):
             await self.t.control(dict(type="candidate", heard=spoken, text=text))
             self.assertEqual(self.t.send.await_args.kwargs["type"], kind)
             self.assertIsNotNone(self.t.floor)

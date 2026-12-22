@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 const cfg = await (await fetch("config")).json();
 const desktop = cfg.panel?.length && !matchMedia("(max-width: 580px) and (pointer: coarse)").matches;
 const duo = Boolean(desktop && sessionStorage.duo);
-let second, partner, speaker, step, pending = false;
+let second, partner, speaker, step, script = "", pending = false;
 $("panelRow").hidden = !desktop;
 $("duo").checked = duo;
 $("second").hidden = !duo;
@@ -138,7 +138,7 @@ function handle(m) {
   else if (m.type === "speaker") {
     speaker = m.index && partner?.armature ? partner : head;
     step = m.step;
-    spoken = "";
+    spoken = script = "";
     $("said").textContent = "";
     console.info("speaker", m.name);
   }
@@ -146,7 +146,7 @@ function handle(m) {
     const check = () => {
       if (m.epoch !== epoch || m.turn !== turn || step !== m.step) return;
       if (speaking()) return setTimeout(check, 30);
-      send({ type: "played", turn, step, heard: spoken.trim() });
+      send({ type: "played", turn, step, heard: script.trim() }); // all of it: the last words may not have reached the subtitles yet
       console.info("played", step);
       spoken = "";
     };
@@ -168,6 +168,7 @@ function handle(m) {
     if (m.turn <= ignoreBefore || m.turn !== turn) return;
     const cue = m.board ?? [];
     if (m.words.length) lastCue = cue;
+    script += m.words.map((w) => " " + w).join("");
     const audioEpoch = epoch;
     const pcm = Uint8Array.from(atob(m.pcm), (c) => c.charCodeAt(0)).buffer;
     (speaker ?? head).speakAudio({ audio: [pcm], words: m.words, wtimes: m.wtimes, wdurations: m.wdurations, shapes: m.shapes }, { isRaw: m.part }, // parts of one sentence follow each other without a pause
@@ -188,6 +189,23 @@ function hush() {
   stopDrawing();
   ignoreBefore = Math.max(ignoreBefore, turn);
   partner?.stopSpeaking(); head?.stopSpeaking(); thinking = false;
+}
+
+// Two voices on the speakers: is that the user, or the microphone hearing an avatar? Turn the avatars
+// down. Their own sound goes away with that, a person's doesn't.
+let duckedAt = 0, voiceFor = 0, lastFrame = 0;
+function duck(on) {
+  if (on === Boolean(duckedAt)) return;
+  duckedAt = on ? performance.now() : 0;
+  voiceFor = 0;
+  for (const h of [head, partner]) h?.setMixerGain(on ? 0.05 : 1, null, on ? 0.05 : 0.2);
+}
+function stillTalking(p) {
+  const now = performance.now(), gap = Math.min(100, now - lastFrame);
+  lastFrame = now;
+  if (!duckedAt || now - duckedAt < 350) return; // the room and the detector need a moment
+  voiceFor = p > 0.6 ? voiceFor + gap : 0;
+  if (voiceFor > 300) { interrupt(); duck(false); }
 }
 
 function interrupt() {
@@ -258,9 +276,11 @@ async function startMic() {
         model: "v5", baseAssetPath: "vendor/vad/", onnxWASMBasePath: new URL("vendor/vad/", location.href).href,
         audioContext: head.audioCtx, startOnLoad: false, redemptionMs: 650, minSpeechMs: 250, preSpeechPadMs: 300,
         getStream: async () => stream, resumeStream: async () => stream,
-        onFrameProcessed: (p) => { topProb = Math.max(topProb, p.isSpeech); if (p.isSpeech > 0.5) voiceAt = performance.now(); },
-        onSpeechRealStart: () => { if (!duo && $("barge").checked) interrupt(); },
+        onFrameProcessed: (p) => { topProb = Math.max(topProb, p.isSpeech); if (p.isSpeech > 0.5) voiceAt = performance.now(); if (duo) stillTalking(p.isSpeech); },
+        onSpeechRealStart: () => { if ($("barge").checked) duo ? speaking() && duck(true) : interrupt(); },
+        onVADMisfire: () => duck(false),
         onSpeechEnd: (a) => {
+          duck(false);
           if (!micOn || !ready || ws?.readyState !== 1 || (speaking() && !$("barge").checked)) return;
           const out = new Int16Array(a.length);
           for (let i = 0; i < a.length; i++) out[i] = Math.max(-1, Math.min(1, a[i])) * 32767;

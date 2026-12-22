@@ -11,11 +11,14 @@ def order(text, roles):
     return [0, 1, 0, 1]
 
 
-def echo(text, recent):
+def echo(text, recent, live=False):
+    """Is this what the microphone would pick up from the speakers? live: they are talking right now."""
     words = re.findall(r"\w+", text.lower())
+    heard = re.findall(r"\w+", recent.lower())
+    if live and len(words) > 2 and f" {' '.join(words)} " in f" {' '.join(heard)} ":
+        return True
     if not words or words[0] in ("wait", "stop"):
         return False
-    heard = re.findall(r"\w+", recent.lower())
     if len(words) < 5:
         return words == heard  # a whole short reply, not a few words quoted back
     match = SequenceMatcher(None, words, heard, autojunk=False).find_longest_match()
@@ -24,8 +27,11 @@ def echo(text, recent):
 
 
 def permission(text, sending, name=""):
+    """Did the human's own words ask for a job, or agree to send one? The other speaker's words never count.
+    The model still has to judge what was meant, this only stops it acting on nothing."""
     if name:
         text = re.sub(rf"^(?:hey[, ]+)?{re.escape(name)}[,!: ]+", "", text, flags=re.I)
     if sending:
-        return bool(re.fullmatch(r"(?:yes|yeah|send it|go ahead|yes[, ]+send it)[.! ]*", text, re.I))
-    return bool(re.match(r"^(?:(?:please|can you|could you|would you) +)*(?:build|fix|implement|change|add|create|draft|ask (?:an? |the )?agent)\b", text, re.I))
+        return bool(re.match(r"(?:(?:ok|okay|alright|all right|perfect|great|cool|good)[,.! ]+)?(?:yes|yeah|yep|yup|sure|ok|okay|absolutely|definitely|do it|send (?:it|that)|go ahead|go for it|sounds good|please do|perfect)\b", text, re.I)
+                    and not re.search(r"\b(?:no|not|don't|do not|wait|hold on|cancel|but)\b", text.replace("’", "'"), re.I))
+    return bool(re.search(r"\b(?:build|fix|implement|change|add|create|draft|make|update|remove|write|set up|job|agents?|have (?:claude|astra)|(?:ask|tell|get|send) \w+ to)\b", text, re.I))
