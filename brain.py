@@ -10,6 +10,8 @@ from pathlib import Path
 from claude_agent_sdk import (ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, ResultMessage, StreamEvent,
                               create_sdk_mcp_server, tool)
 
+from board import BoardStream, INSTRUCTIONS
+
 HERE = Path(__file__).parent.resolve()
 
 # Never bill an API key by accident: only the claude.ai sign-in is used.
@@ -181,7 +183,7 @@ class Brain:
         if self.web:
             style += WEB.format(user=self.cfg["user_name"])
         self.private = await asyncio.to_thread(p.brief)
-        system = style + self.private
+        system = style + INSTRUCTIONS + self.private
         # The prompt is too long for a command-line argument on some systems, so pass it as a file.
         f = tempfile.NamedTemporaryFile("w", suffix=".md", prefix="avatar-", delete=False)
         f.write(system)
@@ -210,18 +212,20 @@ class Brain:
         await self.client.connect()
 
     async def ask(self, text, valid):
-        """Yield ("text", chunk) and ("tool", name). Always runs to the end of the turn."""
+        """Yield spoken text, board events and tool calls. Always runs to the end of the turn."""
         async with self.lock:
             if not valid():
                 return
             self.active, self.searches = True, 0
             try:
                 await self.client.query(text)
+                board = BoardStream()
                 async for m in self.client.receive_response():
                     if isinstance(m, StreamEvent):
                         e = m.event
                         if e.get("type") == "content_block_delta" and e["delta"].get("type") == "text_delta":
-                            yield "text", e["delta"]["text"]
+                            for event in board.feed(e["delta"]["text"]):
+                                yield event
                         elif e.get("type") == "content_block_start" and e["content_block"].get("type") == "tool_use":
                             yield "tool", e["content_block"]["name"]
                     elif isinstance(m, ResultMessage) and m.is_error:

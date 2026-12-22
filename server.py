@@ -237,10 +237,13 @@ class Talk:
                     times.setdefault("think", round(time.monotonic() - t0 - stt, 2))
                     for c in chunks.feed(data):
                         queue.put_nowait(c)
-                elif kind == "tool":
+                elif kind == "draw":
+                    queue.put_nowait(data)
+                elif kind in ("tool", "boundary"):
                     for c in chunks.flush():
                         queue.put_nowait(c)
-                    await self.send(type="looking")
+                    if kind == "tool":
+                        await self.send(type="looking")
                 elif kind == "error":
                     await self.send(type="error", text=data)
             if not asked and scope == self.scope and not news:
@@ -268,8 +271,12 @@ class Talk:
             log.info("turn times %s", times)
 
     async def _voice(self, turn, queue, t0, times):
+        marks = []
         while (text := await queue.get()) is not None:
             if turn != self.turn:
+                continue
+            if isinstance(text, list):  # silent mark for the next spoken words
+                marks.append(text)
                 continue
             try:
                 async for a in self._speak(turn, text):
@@ -277,9 +284,14 @@ class Talk:
                         break
                     times.setdefault("first_sound", round(time.monotonic() - t0, 2))
                     part = a.pop("left", None) is not None
+                    if marks and a["words"]:
+                        a["board"], marks = marks, []
                     await self.send(type="say", turn=turn, text=text, part=part, pcm=base64.b64encode(a.pop("pcm")).decode(), **a)
             except Exception:
                 log.exception("could not speak a sentence")
+
+        if marks and turn == self.turn:  # a sketch without accompanying words
+            await self.send(type="draw", turn=turn, board=marks)
 
     async def _speak(self, turn, text):
         """The sentence in one or more pieces. Whatever the chosen voice model can't say, Kokoro does."""

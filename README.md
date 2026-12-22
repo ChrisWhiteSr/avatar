@@ -23,6 +23,14 @@ Made for one person on a private network. It has no login, so do not put it on t
 - `engines.py`, `align.py`: the larger voice models on that graphics card, and the timing of their words and mouth shapes
 - `web/`: the page. The face is [TalkingHead](https://github.com/met4citizen/TalkingHead)
 
+## Whiteboard
+
+With a Claude model, ask “Draw me how your speech pipeline works” or ask for a sketch. Claude can also draw when a diagram helps explain an answer.
+The face moves aside (above the board on phones) and the drawing builds as the words play. Interrupt to stop drawing, or press Close to hide it and center the face.
+The next drawing starts on a blank board. Only the spoken explanation goes into the conversation.
+
+`board.py` separates silent drawing marks from Claude’s text stream. The browser draws up to six connected steps or a sketch of boxes, circles, lines, arrows and labels with native SVG.
+
 ## Saved conversations
 
 Each conversation is written as it happens to `transcripts/avatar-<date>-<model>.md` inside its topic's folder, with the date, the model,
@@ -126,6 +134,8 @@ Browsers only allow the microphone on `https` or `localhost`.
 Test against a second copy (`AVATAR_PORT=8997 AVATAR_STATE=/tmp/jobs.json AVATAR_TRANSCRIPTS=/tmp/transcripts .venv/bin/python server.py`), since a new connection takes over from the one in use.
 
     .venv/bin/python tests/test_core.py
+    .venv/bin/python tests/test_board.py
+    PLAYWRIGHT=<path to playwright-core> node tests/board.cjs <url> <screenshot dir>
     .venv/bin/python tests/latency.py question.wav
     PLAYWRIGHT=<path to playwright-core> node tests/models.cjs <url>
     PLAYWRIGHT=<path to playwright-core> node tests/mic.cjs <url> <speech.wav> <silence.wav> <screenshot dir>
