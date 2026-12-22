@@ -23,13 +23,23 @@ async function check(browser, face) {
   });
   const ask = async (q) => { await p.fill("#text", q); await p.press("#text", "Enter"); await p.waitForFunction((t) => document.querySelector("#you").textContent === t, q); };
   const say = (word, board, seconds = 1) => send({ type: "say", pcm: Buffer.alloc(48000 * seconds).toString("base64"), words: [word], wtimes: [50], wdurations: [400], shapes: [["aa", 30, 400]], board });
-  const draw = async (board, wait = 1500) => { send({ type: "draw", board }); await p.waitForTimeout(wait); };
+  // Until nothing is on its way any more. Software rendering of the face can take the page down to a few frames per second
+  const settled = () => p.evaluate(() => new Promise((done) => {
+    let last = "", since = 0, frames = 0;
+    (function look(now) {
+      const state = [...document.querySelectorAll("#board .caption")].map((n) => n.getAttribute("transform") + n.getAttribute("opacity")).join();
+      if (state !== last) { last = state; since = now; frames = 0; }
+      if (++frames > 8 && now - since > 500) done(); else requestAnimationFrame(look);
+    })(performance.now());
+  }));
+  const draw = async (board, wait) => { send({ type: "draw", board }); await p.waitForTimeout(wait ?? 1200); if (wait === undefined) await settled(); };
   const shot = (name) => p.screenshot({ path: `${dir}/pieces-${face}-${name}.png` });
   const seen = () => p.locator("#board .caption text").allTextContents();
   // Every piece and label is on the board, and none covers another's label or picture
+  // A guest circles or visits another piece, so it may pass in front of it
   const tidy = async (what) => assert.deepEqual(await p.evaluate(() => {
     const box = (n) => n.getBoundingClientRect(), paper = box(document.querySelector("#board svg")), bad = [], hits = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 5;
-    const arts = [...document.querySelectorAll("#board .piece")].filter((n) => n.getAttribute("opacity") > 0.5).map((n) => [n.querySelector("text")?.textContent || "picture", box(n)]);
+    const arts = [...document.querySelectorAll("#board .piece:not(.guest)")].filter((n) => n.getAttribute("opacity") > 0.5).map((n) => [n.querySelector("text")?.textContent || "picture", box(n)]);
     const words = [...document.querySelectorAll("#board .caption text, #board .stage > text")].filter((n) => n.textContent && n.parentNode.getAttribute("opacity") !== "0.00").map((n) => [n.textContent, box(n)]);
     for (const [name, r] of [...arts, ...words]) if (r.left < paper.left - 3 || r.right > paper.right + 3 || r.top < paper.top - 3 || r.bottom > paper.bottom + 3) bad.push(`${name} leaves the board`);
     for (const [name, r] of words) if (r.height < 14) bad.push(`${name} is too small`);
@@ -41,6 +51,8 @@ async function check(browser, face) {
   await p.goto(`${url}/?face=${face}`);
   await p.waitForFunction(() => window.head && !document.querySelector("#text").disabled, null, { timeout: 60000 });
 
+  await p.evaluate(() => { if (head.renderer) head.renderer.render = () => {}; }); // drawing the 3D face in software takes nearly all the time
+
   // The dive keeps to the words: each step waits for its own sentence
   await ask("Explain strings");
   say("Apple", [show("apple", "Apple")], 2);
@@ -49,14 +61,13 @@ async function check(browser, face) {
   await p.waitForFunction(() => document.querySelector("#board .caption")?.textContent === "Apple");
   assert.equal(await p.locator("#board .piece").count(), 1);
   await p.waitForFunction(() => document.querySelector("#board .stage > text")?.textContent === "Apple \u203a Atom \u203a String", null, { timeout: 30000 });
-  await p.waitForTimeout(2000);
+  await settled();
   assert.deepEqual(await seen(), ["String"], "what was zoomed past is gone");
   await tidy("zoom");
   const shape = () => p.locator("#board .piece .ink").first().getAttribute("d");
   const before = await shape();
-  await p.waitForTimeout(300);
-  assert.notEqual(await shape(), before, "strings vibrate");
-  await draw([["zoom", "out"], ["zoom", "out"]], 3200);
+  await p.waitForFunction((d) => document.querySelector("#board .piece .ink").getAttribute("d") !== d, before, { timeout: 5000 }); // strings vibrate
+  await draw([["zoom", "out"], ["zoom", "out"]]);
   assert.deepEqual(await seen(), ["Apple"], "back where it started");
 
   // Several pieces at once, on both screens
@@ -68,13 +79,14 @@ async function check(browser, face) {
     sketch: [["box", 60, 80, 200, 120, "Hut"], ["circle", 340, 140, 50, "Sun"], show("person", "You"), ["sketch", { name: "fish", label: "Fish" }], ["blob", [100, 200, 200, 150, 300, 200, 200, 260], "", { fill: "teal" }]],
   };
   for (const [name, marks] of Object.entries(scenes)) {
+    if (face === "dude" && name !== "links") continue; // the same board, so once is enough
     await ask(`Show ${name}`);
-    await draw(marks, 3000);
+    await draw(marks);
     for (const viewport of [desktop, phone]) {
       await p.setViewportSize(viewport);
       await p.waitForTimeout(400);
-      await tidy(`${name} at ${viewport.width}`);
       await shot(`${name}-${viewport === phone ? "phone" : "desktop"}`);
+      await tidy(`${name} at ${viewport.width}`);
     }
     await p.setViewportSize(desktop);
   }

@@ -40,8 +40,8 @@ export function createStage(paper) {
 
   function create(spec, sketched) {
     const def = sketched ? { w: SIZE, h: SIZE, most: 1, core: [0, 0] } : PIECES[Object.hasOwn(PIECES, spec.kind) ? spec.kind : "card"];
-    const index = made[spec.kind] ?? 0;
-    made[spec.kind] = index + 1;
+    const kin = spec.kind === "loop" ? "string" : spec.kind, index = made[kin] ?? 0; // each string gets a color of its own
+    made[kin] = index + 1;
     const p = { kind: spec.kind, name: spec.name, spec, def, w: def.w, h: def.h, at: { x: SIZE / 2, y: SIZE / 2, s: 1, o: 1, k: 1, grow: 1, join: 0 }, numbers: {}, riders: [] };
     (spec.numbers ?? []).forEach((v, i) => { p.numbers[`n${i}`] = v; });
     p.node = add(under, "g", { class: "piece" });
@@ -109,11 +109,11 @@ export function createStage(paper) {
     return [p.w / 2 + m * (0.42 + 0.32 * i), (p.w / 2 + m * (0.42 + 0.32 * i)) * 0.34];
   }
   function room(p) { // its size with everything that travels with it
-    const n = orbiting(p).length, sides = docked(p).length;
+    const n = orbiting(p).length;
     let { w, h } = p;
     if (n) { const [rx, ry] = reach(p, n - 1), extra = 0.36 * max(p.w, p.h); w = max(w, 2 * rx + extra); h = max(h, 2 * ry + extra); }
-    if (sides) w += 1.15 * max(p.w, p.h) * min(2, sides) * 0.6;
-    return { w, h };
+    const [left, right] = [-1, 1].map((side) => (docked(p).some((r) => r.side === side) ? 0.62 * max(p.w, p.h) : 0));
+    return { w: w + left + right, h, lean: (left - right) / 2 };
   }
   const above = (p) => (orbiting(p).some((r) => r.label) ? LINE : 0); // room for the names of what circles it
 
@@ -145,9 +145,9 @@ export function createStage(paper) {
     let y = top + pad;
     for (const row of best.sized) {
       const h = row.h * best.squeeze, n = row.fit.length;
-      row.fit.forEach(({ p, s }, i) => {
+      row.fit.forEach(({ p, r, s }, i) => {
         const size = p.spec.size === "small" ? 0.55 : p.spec.size === "big" || items.length === 1 ? 1 : 0.92;
-        found.set(p, { x: SIZE / 2 + (i - (n - 1) / 2) * (best.cell + best.gapX), y: y + (row.fit.some((f) => above(f.p)) ? LINE : 0) + h / 2, s: s * size, width: best.cell });
+        found.set(p, { x: SIZE / 2 + (i - (n - 1) / 2) * (best.cell + best.gapX) + r.lean * s * size, y: y + (row.fit.some((f) => above(f.p)) ? LINE : 0) + h / 2, s: s * size, width: best.cell });
       });
       y += h + row.text + best.gapY + pad;
     }
@@ -311,6 +311,7 @@ export function createStage(paper) {
     host.riders.push(p);
     p.caption.replaceChildren();
     p.written = "";
+    p.node.classList.add("guest");
     if (way === "orbit") p.path = [0, 1].map(() => add(under, "path", { class: "orbit" }));
     if (focus === p) focus = host;
     p.at.join = 0;
@@ -365,7 +366,7 @@ export function createStage(paper) {
     l.node.setAttribute("opacity", min(l.a.at.o, l.b.at.o, l.at.u * 2).toFixed(2));
     if (l.words) {
       const level = abs(dx) > abs(dy) * 1.2, width = l.words.getComputedTextLength();
-      l.words.setAttribute("x", ((ax + ex) / 2 + (level ? 0 : width / 2 + 12)).toFixed(1));
+      l.words.setAttribute("x", ((ax + ex) / 2 + (level ? 0 : width / 2 + 18)).toFixed(1));
       l.words.setAttribute("y", ((ay + ey) / 2 - (level ? 16 : 0)).toFixed(1));
     }
   }
@@ -390,9 +391,9 @@ export function createStage(paper) {
         if (p.label && p.written !== "up") { p.written = "up"; p.caption.replaceChildren(); add(p.caption, "text", { "font-size": 18 }).textContent = p.label; }
         const i = told.indexOf(p), r = room(h);
         if (p.way === "move") set(p.caption, "transform", `translate(${x.toFixed(1)} ${(y + (p.h / 2) * s + 14).toFixed(1)})`);
-        else set(p.caption, "transform", `translate(${(h.at.x + (i - (told.length - 1) / 2) * ((h.goal?.width ?? 200) / max(1, told.length))).toFixed(1)} ${(h.at.y - (r.h / 2) * h.at.s - 10).toFixed(1)})`);
+        else set(p.caption, "transform", `translate(${(h.at.x + (i - (told.length - 1) / 2) * ((h.goal?.width ?? 200) / max(1, told.length))).toFixed(1)} ${(h.at.y - (r.h / 2) * h.at.s - 15).toFixed(1)})`);
       } else set(p.caption, "transform", `translate(${x.toFixed(2)} ${(y + (room(p).h / 2) * s + LINE / 2 + 3).toFixed(2)})`);
-      set(p.caption, "opacity", (p.host ? o * p.at.join : o).toFixed(2));
+      set(p.caption, "opacity", (p.host ? o * p.at.join : o ** 3).toFixed(2));
     }
     for (const l of links) connect(l);
   }

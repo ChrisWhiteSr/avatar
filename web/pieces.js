@@ -183,7 +183,7 @@ export const PIECES = {
     };
   } },
   loop: { w: 88, h: 88, tone: "purple", build(d) {
-    const line = strand(d, d.color(cycle(d.index + 1))), usual = 3 + (d.index % 4);
+    const line = strand(d, d.color(cycle(d.index))), usual = 3 + (d.index % 4);
     return (t) => {
       const n = round(d.n(usual)), swing = (7 + 2 * d.shake) * cos(t * (2.6 + 0.6 * n) * (1 + d.shake));
       line(path(span(72, (u) => { const a = u * TAU, r = 32 + swing * sin(n * a + 0.5 * t); return [r * cos(a), r * sin(a)]; })) + "Z");

@@ -14,7 +14,7 @@ ALONE, PAIRS = ("vibrate", "spin", "pulse", "fade"), ("orbit", "move", "link")
 VALUES = 8  # numbers for one piece, such as the bars of a chart
 
 INSTRUCTIONS = """You can draw on a whiteboard while speaking. Draw whenever asked, and when a diagram would make a process or spatial idea much clearer. Otherwise just talk.
-Always speak a short opening sentence FIRST, ending with a period and space. Then put silent marks immediately BEFORE the words explaining each part. Spread them through the answer, never save them for the end. Only marks inside double brackets are silent. Each answer starts a fresh board.
+Always speak ONE short opening sentence FIRST, ending with a period and space, and put the first marks right after it. Then put silent marks immediately BEFORE the words explaining each part, spread through the answer, never saved for the end. Only marks inside double brackets are silent. Each answer starts a fresh board.
 For pipelines, sequences and timelines use ONLY step marks. Each adds a connected box below the last. Up to six, with a short name and optional brief detail. Example:
 It takes three stages. [[step Sun | Heat]] Sunlight warms the water. [[step Vapor | Rising water]] It evaporates.
 To explain anything else, prefer ready-made animated pieces. The app draws them well, places them without overlaps and moves them, so give no coordinates:
