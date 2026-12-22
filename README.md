@@ -26,22 +26,43 @@ Made for one person on a private network. It has no login, so do not put it on t
 
 ## Whiteboard
 
-With a Claude model, ask “Draw me how your speech pipeline works” or ask for a sketch. Claude can also draw when a diagram helps explain an answer.
+With a Claude model, ask “Explain string theory on the whiteboard”, “Draw me how your speech pipeline works” or ask for a sketch. Claude can also draw when a diagram helps explain an answer.
 The face moves aside (above the board on phones) and the drawing builds as the words play. Interrupt to stop drawing, or press Close to hide it and center the face.
 The next drawing starts on a blank board. Only the spoken explanation goes into the conversation.
 
-Say how much detail you want: “a quick sketch of a bicycle” gets a few marks, “a detailed picture of a fox in a forest” gets dozens and takes a minute or more to talk through.
+`board.py` separates silent drawing marks from Claude’s text stream, and the browser draws them with native SVG, so they are sharp at any size. A drawing uses:
 
-`board.py` separates silent drawing marks from Claude’s text stream, and the browser draws them with native SVG. A drawing is one of these:
+- **Ready-made pieces that move**: 42 of them, such as an atom, a cell, a planet, a person, a database, charts and a card for words or a formula. Something without a picture becomes a card with its name
+- **Up to six connected steps**, laid out automatically
+- **A sketch by hand**, up to 160 marks: boxes, circles, ellipses, lines, arrows, labels, open outlines (`poly`, `curve`) and closed ones (`shape`, `blob`). `curve` and `blob` are smooth. A sketch can stand beside pieces
 
-- Up to six connected steps, laid out automatically
-- A sketch of up to 160 marks: boxes, circles, ellipses, lines, arrows, labels, open outlines (`poly`, `curve`) and closed ones (`shape`, `blob`). `curve` and `blob` are smooth
+Say how much detail you want in a sketch: “a quick sketch of a bicycle” gets a few marks, “a detailed picture of a fox in a forest” gets dozens and takes a minute or more to talk through.
 
-Marks can have an outline color, a thin or thick line, and a solid or light fill, from 12 named colors: ink, gray, blue, teal, green, yellow, orange, red, purple, pink, brown and white.
+### Pieces and motion
+
+Claude writes only what should happen, for example `[[zoom atom | Atom]]`. The page finds room, avoids overlaps and does the moving, so an animated explainer takes less than half as much writing as a sketch.
+
+| Mark | What happens |
+| --- | --- |
+| `show atom \| Label` | It appears next to the others. Options: a color, `big`, `small`, a `=name`, numbers (waves in a string, bars in a chart) |
+| `zoom atom`, `zoom out` | Fly into what is there and find an atom inside, or zoom to a piece already on the board. `out` goes back |
+| `orbit moon earth`, `move rocket moon` | One circles the other, or travels to it |
+| `link a b \| label` | An arrow that stays attached |
+| `morph apple heart`, `morph bars 4 9 2` | Turn into something else, or change the numbers |
+| `vibrate`, `spin`, `pulse`, `fade` | For one piece |
+| `title`, `clear`, `sketch name` | A heading, an empty board for the next idea, a sketch by hand as a piece |
+
+- `web/pieces.js` has the pieces and their own motion. To add one, draw it there around 0,0 and add its name to `PIECES` in `board.py`
+- `web/stage.js` does layout, zooming and motion, timed by [anime.js](https://animejs.com). At most eight pieces fit at once. Motion comes to rest a minute after the last mark
+- If the browser asks for reduced motion, everything is simply there, without moving
+
+### Details
+
+Marks by hand can have an outline color, a thin or thick line, and a solid or light fill, from 12 named colors: ink, gray, blue, teal, green, yellow, orange, red, purple, pink, brown and white.
 The board is 440 units square, in tenths. An outline has up to 40 points, a mark up to 600 characters and a label up to 40. Anything malformed or larger is dropped.
 
-A mark appears with the words after it, or after 0.8 seconds if those are not ready. Marks that arrive together are all drawn within 1.6 seconds.
-Marks are checked data, never SVG source: the page only creates fixed elements, and looks colors up in its own table (`web/board.js`).
+A mark appears with the words after it. One drawn by hand waits at most 0.8 seconds for them, since it can take long to write. Marks that arrive together are all drawn within 1.6 seconds, except that a zoom gets time to finish.
+Marks are checked data, never SVG source: the page only creates fixed elements, and looks pieces and colors up in its own tables.
 
 ## Saved conversations
 
@@ -186,6 +207,7 @@ Test against a second copy (`AVATAR_PORT=8997 AVATAR_STATE=/tmp/jobs.json AVATAR
     .venv/bin/python tests/test_projects.py    # several projects and Drive, with a stand-in for Google
     PLAYWRIGHT=<path to playwright-core> node tests/projects.cjs <url> <screenshot dir> [ask]    # see the file for the stand-in
     PLAYWRIGHT=<path to playwright-core> node tests/board.cjs <url> <screenshot dir>
+    PLAYWRIGHT=<path to playwright-core> node tests/pieces.cjs <url> <screenshot dir>
     .venv/bin/python tests/latency.py question.wav
     PLAYWRIGHT=<path to playwright-core> node tests/models.cjs <url>
     PLAYWRIGHT=<path to playwright-core> node tests/mic.cjs <url> <speech.wav> <silence.wav> <screenshot dir>
@@ -222,5 +244,6 @@ Use diffusers 0.32.2. 0.30.3 runs without errors but gives a scrambled face.
 - Heads: LAM. Its code is Apache-2.0, but its [model weights are CC BY-NC 4.0](https://github.com/aigc3d/LAM/blob/master/LICENSE_WEIGHT), so treat `web/heads/dude.zip` and `head-builder/dude-raw.zip` as non-commercial. The movement clips inside them are LAM's samples
 - Browser drawing: [gaussian-splat-renderer-for-lam](https://www.npmjs.com/package/gaussian-splat-renderer-for-lam) and [TalkingHead](https://github.com/met4citizen/TalkingHead). TalkingHead's sample avatars have their own terms
 - The Dude's robe: `web/heads/dude-body.webp`, made from `portraits/a.png` with ChatGPT's image tool
+- Whiteboard motion: [anime.js](https://github.com/juliangarnier/anime), MIT. The pieces were drawn for this project
 - Background: `web/study.jpg`, a study at night, generated for this project with ChatGPT's image tool and softened slightly. The earlier beach, `web/beach.jpg`, was made the same way. To switch, change `study.jpg` to `beach.jpg` at the top of `web/style.css`
 - Voice: [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), [Chatterbox Turbo](https://huggingface.co/ResembleAI/chatterbox-turbo), [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) through [faster-qwen3-tts](https://github.com/andimarafioti/faster-qwen3-tts). Lip sync for the last two: [wav2vec2](https://huggingface.co/facebook/wav2vec2-base-960h). Hearing: [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and [Silero VAD](https://github.com/ricky0123/vad)

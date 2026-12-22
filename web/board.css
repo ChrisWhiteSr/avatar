@@ -11,8 +11,14 @@
 #closeBoard:hover { background:#1d303a12 }
 #board svg { width:100%; flex:1; min-height:0; fill:none; stroke:#235575; stroke-width:2.6; stroke-linejoin:round; stroke-linecap:round }
 #board text { stroke:none; fill:#1d303a; text-anchor:middle; dominant-baseline:central; font-weight:600 }
-#board text + text { font-weight:400; fill:#314858 }
-#board path:not(.outline) { stroke:#a24a19; stroke-width:3 }
+#board svg > g > text + text { font-weight:400; fill:#314858 }
+#board path.arrow { stroke:#a24a19; stroke-width:3 }
+#board .piece { stroke:none; stroke-width:1 }
+#board .hand { stroke:#235575; stroke-width:2.6 }
+#board .orbit { stroke:#7fa6bd; stroke-width:1.4; stroke-dasharray:3 5 }
+#board .link { stroke:#a24a19; stroke-width:3 }
+#board .said { stroke:#fffdf5; stroke-width:5; paint-order:stroke; fill:#7a3712 }
+.tones { position:absolute; width:0; height:0 }
 body:has(#board:not([hidden])) #face { right:52vw; mask-image:linear-gradient(to left, transparent, black 7%) }
 #board:not([hidden]) ~ #you { display:none }
 #board:not([hidden]) ~ #said { max-height:2lh; padding-block:0; font-size:17px }
@@ -26,7 +32,9 @@ body:has(#board:not([hidden])) #face { right:52vw; mask-image:linear-gradient(to
 @media (prefers-reduced-motion: no-preference) {
   #face { transition:top .36s ease-out, right .36s ease-out, bottom .36s ease-out }
   #board:not([hidden]) { animation:appear .28s ease-out }
-  #board [pathLength] { stroke-dasharray:1; animation:trace .38s ease-out }
+  #board [pathLength]:not(.ink) { stroke-dasharray:1; animation:trace .38s ease-out }
+  #board .enter > * { animation:appear .4s ease-out backwards }
+  #board .enter .ink { stroke-dasharray:1; animation:trace .7s ease-out backwards }
   #board .filled { animation:trace .38s ease-out, shade .5s ease-out }
   #board text { animation:appear .25s .16s backwards }
   @keyframes trace { from { stroke-dashoffset:1 } to { stroke-dashoffset:0 } }

@@ -17,6 +17,7 @@ from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from board import freehand
 from brain import LIMIT, TOTAL, Brain
 from builders import Builders
 from drive import Drive, DriveError
@@ -320,7 +321,7 @@ class Talk:
         marks = []
         while True:
             try:  # the next words may be a while on a detailed drawing, so a mark doesn't wait long for them
-                text = await asyncio.wait_for(queue.get(), 0.8 if marks and marks[0][0] != "step" else None)
+                text = await asyncio.wait_for(queue.get(), 0.8 if any(freehand(m) for m in marks) else None)
             except TimeoutError:
                 if turn == self.turn:
                     await self.send(type="draw", turn=turn, board=marks)
@@ -332,7 +333,7 @@ class Talk:
                 continue
             if isinstance(text, list):  # silent mark for the next spoken words
                 marks.append(text)
-                if len(marks) >= 6 and text[0] != "step":
+                if len(marks) >= 6 and freehand(text):
                     await self.send(type="draw", turn=turn, board=marks)
                     marks = []
                 continue

@@ -7,16 +7,29 @@ POINTS = 40  # in one outline
 LONGEST = 600  # characters in one mark, enough for 40 points with decimals
 COLORS = "ink gray blue teal green yellow orange red purple pink brown white".split()
 
+# Ready-made pieces the page can draw and animate (web/pieces.js), and what can be done with them
+PIECES = ("apple atom nucleus proton quark electron string loop dimension tube wave molecule dna cell sun earth moon planet star galaxy blackhole rocket "
+          "person people heart brain house tree computer phone database cloud gear bulb book coin lock bars graph pie ball card").split()
+ALONE, PAIRS = ("vibrate", "spin", "pulse", "fade"), ("orbit", "move", "link")
+VALUES = 8  # numbers for one piece, such as the bars of a chart
+
 INSTRUCTIONS = """You can draw on a whiteboard while speaking. Draw whenever asked, and when a diagram would make a process or spatial idea much clearer. Otherwise just talk.
 Always speak a short opening sentence FIRST, ending with a period and space. Then put silent marks immediately BEFORE the words explaining each part. Spread them through the answer, never save them for the end. Only marks inside double brackets are silent. Each answer starts a fresh board.
-For pipelines, sequences and timelines use ONLY step marks. Each adds a connected box below the last, automatically laid out. Use up to six, with a short name and optional brief detail. Example:
-It takes three stages. [[step Sun | Heat]] Sunlight warms the water. [[step Vapor | Rising water]] It evaporates. [[step Clouds | Cooling]] Higher up, it condenses.
-For anything else, sketch on a 440 by 440 board, origin top left, x y pairs, decimals allowed:
+For pipelines, sequences and timelines use ONLY step marks. Each adds a connected box below the last. Up to six, with a short name and optional brief detail. Example:
+It takes three stages. [[step Sun | Heat]] Sunlight warms the water. [[step Vapor | Rising water]] It evaporates.
+To explain anything else, prefer ready-made animated pieces. The app draws them well, places them without overlaps and moves them, so give no coordinates:
+[[show PIECE | Label]] adds one next to the others. Pieces: """ + " ".join(PIECES) + """. card is a box holding its label, for a word, formula or anything missing here.
+Optional words after the piece: a color, big or small, =name when you need two of a kind, and numbers: waves in a string, loop or wave, electrons in an atom, values for bars, graph and pie. Example: [[show string =a 3 teal | Photon]] [[show bars 4 7 9 | Sales: May, June, July]]
+[[zoom PIECE | Label]] dives into the last piece (or: zoom PIECE in OTHER) and finds the new one inside. Great for going smaller or deeper. Naming a piece already on the board zooms to it, [[zoom out]] goes back.
+[[orbit A B]] A circles B. [[move A B]] A travels to B. [[link A B | label]] arrow. [[morph A PIECE | Label]] turns A into something else, [[morph A 5 2]] changes its numbers. [[vibrate A]] [[spin A]] [[pulse A]] draws attention. [[fade A]] removes it. [[title Words]] heading. [[clear]] empties the board for the next idea.
+A and B are piece names, or the =name you gave. Atoms, strings, planets and the like move by themselves. Keep at most four pieces on the board, then clear or zoom. One to three marks per sentence, right before the words they show. Example:
+Let's shrink. [[show apple | Apple]] Here's an apple. [[zoom atom | Atom]] Inside are atoms. [[clear]] [[show sun big | Sun]] [[show earth]] [[orbit earth sun]] Now the big picture: we circle the sun.
+For pictures of particular things, sketch by hand on a 440 by 440 board, origin top left, x y pairs. To put a sketch beside pieces, start it with [[sketch name | Label]].
 [[line x1 y1 x2 y2]] [[arrow x1 y1 x2 y2]] [[box x y width height label]] [[circle cx cy radius label]] [[ellipse cx cy radiusX radiusY label]] [[text cx cy label]]
-[[poly x y x y ...]] open corners, [[curve x y x y ...]] open and smooth through the points, [[shape x y x y ... | label]] closed corners, [[blob x y x y ... | label]] closed and smooth. Up to 40 points. Labels are optional except on text.
+[[poly x y x y ...]] open corners, [[curve x y x y ...]] open and smooth, [[shape x y x y ... | label]] closed corners, [[blob x y x y ... | label]] closed and smooth. Up to 40 points. Labels are optional except on text.
 Style words may follow the mark's name: an outline color, thin or thick, fill-COLOR for solid, soft-COLOR for light shading, bare for no outline. Colors: ink gray blue teal green yellow orange red purple pink brown white. Example: [[blob brown fill-orange 150 200 220 150 290 200 220 260 | Fox]]
-Later marks cover earlier ones, so go from background and big shapes to small details. Prefer one blob or shape with many points to a pile of boxes. Shade with bare soft- shapes, add detail with thin lines, and put labels where nothing else is, allowing 12 units of width per letter. Use white text on fill-ink.
-Match the detail to the request: a few marks for a quick sketch, 20 to 80 when asked for a detailed drawing (160 at most). Put no more than 3 marks before each short sentence, and keep talking about what you are drawing, so there are no long silences.
+Later marks cover earlier ones, so go from big shapes to small details. Prefer one blob or shape with many points to a pile of boxes. Shade with bare soft- shapes, and put labels where nothing else is, allowing 12 units of width per letter. Use white text on fill-ink.
+Match the detail to the request: a few marks for a quick sketch, 20 to 80 for a detailed drawing (160 at most). Put no more than 3 marks before each short sentence, and keep talking about what you are drawing, so there are no long silences.
 Use short plain labels, no markup. Never read the marks aloud or explain the notation.
 
 """
@@ -34,12 +47,85 @@ def number(text):
         return int(n) if n == int(n) else n
 
 
+VALUE = re.compile(r"-?\d{1,7}(\.\d{1,3})?", re.ASCII)
+NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
+
+
+def piece(args, label):
+    """What to draw: the kind, and only the options given. A kind the page has no picture for becomes a card with its name."""
+    word, *rest = args.lower().split() or [""]
+    if not NAME.fullmatch(word):
+        return
+    kind = word if word in PIECES else word[:-1] if word.endswith("s") and word[:-1] in PIECES else "card"
+    out = {"kind": kind, "name": word}
+    if label or kind == "card":
+        out["label"] = label or word
+    for w in rest:
+        if w in COLORS:
+            out["color"] = w
+        elif w in ("big", "small"):
+            out["size"] = w
+        elif w[0] == "=" and NAME.fullmatch(w[1:]):
+            out["name"] = w[1:]
+        elif VALUE.fullmatch(w):
+            out.setdefault("numbers", []).append(float(w) if "." in w else int(w))
+    return out if len(out.get("numbers", [])) <= VALUES else None
+
+
+def direction(kind, args):
+    """A mark about ready-made pieces: [kind, names or piece..., label]. The page works out where things go."""
+    args, _, label = (part.strip() for part in args.partition("|"))
+    if len(label) > 40:
+        return
+    names = args.lower().split()
+    named = all(NAME.fullmatch(n) for n in names)
+    if kind == "clear":
+        return [kind] if not args and not label else None
+    if kind == "title":
+        return [kind, args] if 0 < len(args) <= 40 and not label else None
+    if kind == "sketch":
+        return [kind, {"name": names[0] if names else "sketch", "label": label}] if named and len(names) < 2 else None
+    if kind in ALONE:
+        return [kind, names[0]] if len(names) == 1 and named else None
+    if kind in PAIRS:
+        return [kind, *names, label] if len(names) == 2 and named and names[0] != names[1] else None
+    if kind == "morph":
+        if not names or not NAME.fullmatch(names[0]):
+            return
+        same = len(names) > 1 and VALUE.fullmatch(names[1])
+        new = piece(" ".join(["same", *names[1:]] if same else names[1:]), label)
+        if new and same:
+            new = {k: v for k, v in new.items() if k in ("numbers", "color")} | ({"label": label} if label else {})
+        return [kind, names[0], new] if new else None
+    if kind == "zoom":
+        if names == ["out"]:
+            return [kind, "out"]
+        if names and names[0] in ("in", "into", "to"):
+            names = names[1:]
+        inside = None
+        if len(names) > 2 and names[-2] == "in":
+            *names, _, inside = names
+        new = piece(" ".join(names), label)
+        return [kind, new, inside or ""] if new and (not inside or NAME.fullmatch(inside)) else None
+    return [kind, new] if (new := piece(args, label)) else None
+
+
+DIRECTIONS = {"show", "zoom", "morph", "clear", "title", "sketch", *ALONE, *PAIRS}
+
+
+def freehand(item):
+    """Hand-drawn marks take long to write, so they may appear before their words. Steps and pieces keep to the words."""
+    return item[0] != "step" and item[0] not in DIRECTIONS
+
+
 def shape(mark):
     """[kind, numbers..., label], or [kind, [numbers], label] for an outline. A style, if any, comes last as a dict of
     names from the lists above. Labels are always plain text."""
     if len(mark) > LONGEST or not mark.isprintable() or any(c in mark for c in "<>[]"):
         return
     kind, _, args = mark.strip().partition(" ")
+    if kind in DIRECTIONS:
+        return direction(kind, args)
     if kind == "step":
         name, _, detail = args.partition("|")
         if name.strip() and len(name.strip()) <= 32 and len(detail.strip()) <= 48:
@@ -91,7 +177,7 @@ class BoardStream:
     def __init__(self):
         self.buf = ""
         self.inside = False
-        self.count = 0
+        self.count = self.steps = 0
         self.flow = None
 
     def feed(self, delta):
@@ -107,9 +193,12 @@ class BoardStream:
                 self.inside, self.buf = False, rest
                 if item := shape(mark):
                     flow = item[0] == "step"
-                    if self.flow in (None, flow) and self.count < (6 if flow else MARKS):
-                        self.flow = flow
+                    if item[0] == "clear":
+                        self.flow, self.steps = None, 0  # steps may follow a picture, on an empty board
+                    if self.flow in (None, flow) and self.count < MARKS and self.steps < 6:
+                        self.flow = None if item[0] == "clear" else flow
                         self.count += 1
+                        self.steps += flow
                         yield "draw", item
             else:
                 words, start, self.buf = self.buf.partition("[[")

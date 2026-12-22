@@ -1,0 +1,122 @@
+// node tests/pieces.cjs <url> <screenshot dir>
+// Ready-made pieces on the whiteboard, through the real page and speech queue but without a model: layout, zooming, motion, interruption.
+const { chromium } = require(process.env.PLAYWRIGHT || "playwright-core");
+const assert = require("node:assert/strict");
+const [url, dir] = process.argv.slice(2);
+const desktop = { width: 1200, height: 820 }, phone = { width: 390, height: 844 };
+const show = (kind, label = "", more = {}) => ["show", { kind, name: kind, label, ...more }];
+const zoom = (kind, label) => ["zoom", { kind, name: kind, label }, ""];
+
+async function check(browser, face) {
+  const p = await browser.newPage({ viewport: desktop }), errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.on("console", (m) => { if (m.text().includes("pieces are not available")) errors.push(m.text()); });
+  let send, epoch = 0, turn = 0;
+  await p.routeWebSocket("**/ws", (ws) => {
+    send = (m) => ws.send(JSON.stringify({ epoch, turn, ...m }));
+    ws.onMessage((payload) => {
+      const m = JSON.parse(payload);
+      if (m.type === "setup" || m.type === "interrupt") epoch = m.epoch;
+      if (m.type === "setup") send({ type: "ready", project: m.project });
+      if (m.type === "text") { turn++; send({ type: "you", text: m.text }); send({ type: "done" }); }
+    });
+  });
+  const ask = async (q) => { await p.fill("#text", q); await p.press("#text", "Enter"); await p.waitForFunction((t) => document.querySelector("#you").textContent === t, q); };
+  const say = (word, board, seconds = 1) => send({ type: "say", pcm: Buffer.alloc(48000 * seconds).toString("base64"), words: [word], wtimes: [50], wdurations: [400], shapes: [["aa", 30, 400]], board });
+  const draw = async (board, wait = 1500) => { send({ type: "draw", board }); await p.waitForTimeout(wait); };
+  const shot = (name) => p.screenshot({ path: `${dir}/pieces-${face}-${name}.png` });
+  const seen = () => p.locator("#board .caption text").allTextContents();
+  // Every piece and label is on the board, and none covers another's label or picture
+  const tidy = async (what) => assert.deepEqual(await p.evaluate(() => {
+    const box = (n) => n.getBoundingClientRect(), paper = box(document.querySelector("#board svg")), bad = [], hits = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 5;
+    const arts = [...document.querySelectorAll("#board .piece")].filter((n) => n.getAttribute("opacity") > 0.5).map((n) => [n.querySelector("text")?.textContent || "picture", box(n)]);
+    const words = [...document.querySelectorAll("#board .caption text, #board .stage > text")].filter((n) => n.textContent && n.parentNode.getAttribute("opacity") !== "0.00").map((n) => [n.textContent, box(n)]);
+    for (const [name, r] of [...arts, ...words]) if (r.left < paper.left - 3 || r.right > paper.right + 3 || r.top < paper.top - 3 || r.bottom > paper.bottom + 3) bad.push(`${name} leaves the board`);
+    for (const [name, r] of words) if (r.height < 14) bad.push(`${name} is too small`);
+    for (const list of [arts, words]) list.forEach(([a, r], i) => list.slice(i + 1).forEach(([b, s]) => { if (hits(r, s)) bad.push(`${a} covers ${b}`); }));
+    for (const [a, r] of words) for (const [b, s] of arts) if (hits(r, s)) bad.push(`${a} is on ${b}`);
+    return bad;
+  }), [], what);
+
+  await p.goto(`${url}/?face=${face}`);
+  await p.waitForFunction(() => window.head && !document.querySelector("#text").disabled, null, { timeout: 60000 });
+
+  // The dive keeps to the words: each step waits for its own sentence
+  await ask("Explain strings");
+  say("Apple", [show("apple", "Apple")], 2);
+  say("Atom", [zoom("atom", "Atom")], 2);
+  say("String", [zoom("string", "String")], 2);
+  await p.waitForFunction(() => document.querySelector("#board .caption")?.textContent === "Apple");
+  assert.equal(await p.locator("#board .piece").count(), 1);
+  await p.waitForFunction(() => document.querySelector("#board .stage > text")?.textContent === "Apple \u203a Atom \u203a String", null, { timeout: 30000 });
+  await p.waitForTimeout(2000);
+  assert.deepEqual(await seen(), ["String"], "what was zoomed past is gone");
+  await tidy("zoom");
+  const shape = () => p.locator("#board .piece .ink").first().getAttribute("d");
+  const before = await shape();
+  await p.waitForTimeout(300);
+  assert.notEqual(await shape(), before, "strings vibrate");
+  await draw([["zoom", "out"], ["zoom", "out"]], 3200);
+  assert.deepEqual(await seen(), ["Apple"], "back where it started");
+
+  // Several pieces at once, on both screens
+  const scenes = {
+    strings: [show("string", "Photon", { numbers: [1], name: "a" }), show("string", "Electron", { numbers: [2], name: "b" }), show("loop", "Graviton"), ["title", "One string, many notes"]],
+    links: [show("phone", "Phone"), show("cloud", "Cloud"), show("database", "A rather long database name"), ["link", "phone", "cloud", "asks"], ["link", "cloud", "database", "looks up"]],
+    orbit: [show("sun", "Sun"), show("earth", "Earth"), ["orbit", "earth", "sun", ""], show("dimension", "Curled-up dimension")],
+    charts: [show("bars", "Sales: May, June, July", { numbers: [4, 7, 9] }), show("pie", "Budget: Rent, Food, Fun", { numbers: [5, 3, 2] })],
+    sketch: [["box", 60, 80, 200, 120, "Hut"], ["circle", 340, 140, 50, "Sun"], show("person", "You"), ["sketch", { name: "fish", label: "Fish" }], ["blob", [100, 200, 200, 150, 300, 200, 200, 260], "", { fill: "teal" }]],
+  };
+  for (const [name, marks] of Object.entries(scenes)) {
+    await ask(`Show ${name}`);
+    await draw(marks, 3000);
+    for (const viewport of [desktop, phone]) {
+      await p.setViewportSize(viewport);
+      await p.waitForTimeout(400);
+      await tidy(`${name} at ${viewport.width}`);
+      await shot(`${name}-${viewport === phone ? "phone" : "desktop"}`);
+    }
+    await p.setViewportSize(desktop);
+  }
+  await draw([["morph", "bars", { numbers: [9, 1] }], ["pulse", "nothing"], ["orbit", "a", "b", ""], ["constructor", "x"]], 300);
+
+  // Interrupting freezes everything where it is, and nothing late gets through
+  await ask("Show more");
+  await draw([show("atom", "<script>alert(1)</script>"), show("gear", "Gear")], 900);
+  const old = { epoch, turn };
+  await ask("Stop");
+  const still = () => p.evaluate(() => document.querySelector("#board svg").innerHTML);
+  const frozen = await still();
+  send({ type: "draw", ...old, board: [show("sun", "Late")] });
+  await p.waitForTimeout(700);
+  assert.equal(await still(), frozen, "an interrupted drawing stops");
+  assert.equal(await p.locator("#board script").count(), 0);
+  await p.click("#closeBoard");
+  await p.waitForTimeout(400);
+  assert.equal(await p.locator("#board").boundingBox(), null);
+
+  // With reduced motion everything is simply there
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  await ask("Calmly");
+  await draw([show("apple", "Apple"), zoom("atom", "Atom"), ["morph", "atom", { kind: "heart", name: "heart", label: "Heart" }], show("string", "String")], 200);
+  assert.deepEqual((await seen()).sort(), ["Heart", "String"]);
+  const calm = await still();
+  await p.waitForTimeout(400);
+  assert.equal(await still(), calm, "nothing moves");
+  await tidy("reduced motion");
+  await p.emulateMedia({ reducedMotion: "no-preference" });
+
+  // Steps still have the board to themselves afterwards
+  await ask("Steps");
+  await draw([["step", "One", ""], ["step", "Two", ""]], 900);
+  assert.equal(await p.locator("#board svg > g").count(), 2);
+  assert.deepEqual(errors, []);
+  console.log(face, "passed");
+  await p.close();
+}
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--autoplay-policy=no-user-gesture-required", "--enable-unsafe-swiftshader", "--use-angle=swiftshader"] });
+  try { await Promise.all(["brunette", "dude"].map((face) => check(browser, face))); }
+  finally { await browser.close(); }
+})().catch((e) => { console.error(e); process.exitCode = 1; });
