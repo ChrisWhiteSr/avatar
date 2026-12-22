@@ -1,7 +1,7 @@
 :root{--ink:#f3efe6;--dim:#b9b3a6;--bg:#23282b;--panel:#171b1dcc;--line:#ffffff24;--go:#e8b04b;color-scheme:dark}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
-body{background:radial-gradient(90% 70% at 50% 35%,#4a5558,var(--bg));color:var(--ink);font:16px/1.45 system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+body{background:var(--bg) url(beach.jpg) center/cover no-repeat;color:var(--ink);font:16px/1.45 system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh;overflow:hidden}
 #face{position:fixed;inset:0 0 180px}
 main,footer{position:relative;z-index:1}
 select,button,input:not([type=checkbox]){font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-height:44px}
@@ -15,19 +15,21 @@ main p:empty,#said:empty{display:none}
 #you{color:var(--dim);font-size:14px}
 #said{font-size:19px;max-height:7.4em;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
 footer{padding:8px 16px calc(12px + env(safe-area-inset-bottom));max-width:46rem;width:100%;margin:0 auto}
-#status{margin:0 0 8px;text-align:center;font-size:14px;color:var(--dim)}
+#status{width:fit-content;margin:0 auto 8px;padding:4px 12px;border-radius:8px;background:var(--panel);text-align:center;font-size:14px;color:var(--ink)}
 #bar{display:flex;gap:8px}
 #mic{background:var(--go);color:#20180a;border-color:transparent;font-weight:600;white-space:nowrap}
 #mic[aria-pressed=true]{background:var(--panel);color:var(--ink);border-color:var(--go)}
 form{flex:1;min-width:0}#text{width:100%}
+#text::placeholder{color:var(--dim);opacity:1}
 #bargein{display:flex!important;align-items:center;gap:10px;min-height:44px;color:var(--ink)!important}
 #bargein input{width:22px;height:22px;margin:0}
-#microw{display:flex;gap:12px;align-items:center;justify-content:center;margin-top:8px;font-size:14px;color:var(--dim)}
+#microw{display:flex;gap:12px;align-items:center;justify-content:center;width:fit-content;max-width:100%;margin:8px auto 0;padding:4px 4px 4px 12px;border-radius:10px;background:var(--panel);font-size:14px;color:var(--ink)}
 #microw[hidden]{display:none}
 #microw label{display:flex;gap:8px;align-items:center;min-width:0}
 #microw select{min-width:0;max-width:16rem;font-size:14px}
 #level{width:90px;height:14px;flex:none}
 #nprogress{display:none}
+#face canvas{-webkit-mask-image:linear-gradient(#000 85%,transparent);mask-image:linear-gradient(#000 85%,transparent)}
 #face.splat canvas{-webkit-mask-image:linear-gradient(#000 75%,transparent);mask-image:linear-gradient(#000 75%,transparent)}
 #face.splat{top:0}
 #face.splat~main #said{max-height:4.5em}

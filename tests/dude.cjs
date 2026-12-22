@@ -11,7 +11,7 @@ const [url, dir] = process.argv.slice(2);
   await p.goto(url);
   await p.waitForFunction(() => window.head?.renderer && !document.getElementById("mic").disabled, null, { timeout: 60000 });
   console.log(at(), "ready"); await p.waitForTimeout(1500);
-  // Is a face really on screen? Skin is much redder than the grey-blue page behind it.
+  // Is a face really on screen? Skin is much redder than the sky and sea behind it.
   const shot = (await p.screenshot({ path: `${dir}/dude-ready.png` })).toString("base64");
   const warm = await p.evaluate(async (b64) => {
     const i = new Image(); i.src = `data:image/png;base64,${b64}`; await i.decode();

@@ -96,4 +96,5 @@ Use diffusers 0.32.2. 0.30.3 runs without errors but gives a scrambled face.
 
 - Heads: LAM. Its code is Apache-2.0, but its [model weights are CC BY-NC 4.0](https://github.com/aigc3d/LAM/blob/master/LICENSE_WEIGHT), so treat `web/heads/dude.zip` and `head-builder/dude-raw.zip` as non-commercial. The movement clips inside them are LAM's samples
 - Browser drawing: [gaussian-splat-renderer-for-lam](https://www.npmjs.com/package/gaussian-splat-renderer-for-lam) and [TalkingHead](https://github.com/met4citizen/TalkingHead). TalkingHead's sample avatars have their own terms
+- Beach background: `web/beach.jpg`, generated for this project with ChatGPT's image tool. To change the scene, replace that file
 - Voice: [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M). Hearing: [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and [Silero VAD](https://github.com/ricky0123/vad)
