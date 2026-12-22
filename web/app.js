@@ -3,7 +3,25 @@ import { hot, hotIds, pickTopic, showHot, startPicker } from "./projects.js";
 
 const $ = (id) => document.getElementById(id);
 const cfg = await (await fetch("config")).json();
-document.title = cfg.name;
+const desktop = cfg.panel?.length && !matchMedia("(max-width: 580px) and (pointer: coarse)").matches;
+const duo = Boolean(desktop && sessionStorage.duo);
+let second, partner, speaker, step, pending = false;
+$("panelRow").hidden = !desktop;
+$("duo").checked = duo;
+$("second").hidden = !duo;
+function openSecond() {
+  second = window.open("second.html", "avatarPartner", "popup,width=720,height=800");
+  if (!second) notice("Allow pop-ups, then choose Open second window in Settings.");
+}
+$("second").onclick = openSecond;
+$("duo").onchange = () => {
+  sessionStorage.duo = duo ? "" : "1";
+  if (duo) second?.close();
+  else openSecond();
+  sessionStorage.listen = micOn ? "1" : "";
+  location.reload();
+};
+document.title = duo ? cfg.name + " · Supporter" : cfg.name;
 // ?face=<id> picks a face, then gets out of the way so the menu works as usual.
 const asked = new URLSearchParams(location.search).get("face");
 if (cfg.faces.some((f) => f.id === asked)) { localStorage.setItem("face", asked); history.replaceState(null, "", location.pathname); }
@@ -11,8 +29,12 @@ if (cfg.faces.some((f) => f.id === asked)) { localStorage.setItem("face", asked)
 let ws, head, vad, micOn = false, ready = false, thinking = false, turn = -1, spoken = "", retry = 500, replaced = false;
 let ignoreBefore = -1, epoch = 0, lastCue;
 
-const status = (t) => { $("status").textContent = t; };
-const speaking = () => Boolean(head?.isSpeaking || head?.speechQueue?.length || head?.isAudioPlaying);
+const status = (t) => {
+  const who = speaker === partner && partner ? cfg.panel[1].name : cfg.name;
+  $("status").textContent = duo && speaking() ? who + " · " + t : t;
+};
+const busy = (h) => Boolean(h?.isSpeaking || h?.speechQueue?.length || h?.isAudioPlaying);
+const speaking = () => busy(head) || busy(partner);
 const send = (m) => ws?.readyState === 1 && (ws.send(JSON.stringify(m)), true);
 
 function showState() {
@@ -32,7 +54,7 @@ const FACE_FIX = {
     retarget: { Neck: { z: -0.01, rx: -0.15 }, Neck1: { z: -0.01, rx: -0.15 }, Neck2: { z: -0.01, rx: -0.15 }, LeftShoulder: { rz: -0.3 }, RightShoulder: { rz: 0.3 }, scaleToEyesLevel: 1, origin: { y: -0.1 } } },
 };
 
-async function loadFace(id) {
+async function loadFace(id, head = window.head) {
   const f = cfg.faces.find((x) => x.id === id);
   if (f.kind === "splat") return head.load(`heads/${f.file}`, (p) => status(`Loading the face ${Math.round(100 * p)}%`));
   await head.showAvatar({ url: `vendor/avatars/${f.file}`, body: f.body, avatarMood: "neutral", lipsyncLang: "en", ...FACE_FIX[id] },
@@ -81,7 +103,7 @@ $("jobSend").onclick = () => { $("jobButtons").hidden = true; send({ type: "job"
 $("jobCancel").onclick = () => send({ type: "job", send: false });
 // Pass on news only in a quiet moment, never over someone talking
 setInterval(async () => {
-  if (!ready || thinking || speaking() || performance.now() - voiceAt < 1500) { quietSince = performance.now(); return; }
+  if (!ready || pending || thinking || speaking() || performance.now() - voiceAt < 1500) { quietSince = performance.now(); return; }
   if (!news || performance.now() - quietSince < 2000) return;
   news = false;
   if (!(await updated())) send({ type: "news" });
@@ -92,9 +114,9 @@ function voiceNote(text) { $("voiceNote").textContent = text; $("voiceNote").hid
 const speechModel = () => cfg.voiceModels?.length ? $("speech").value : "kokoro";
 
 function setup(fresh = false) {
-  ready = false; hush(); hideBoard(); voiceNote(""); $("text").disabled = true;
+  pending = false; ready = false; hush(); hideBoard(); voiceNote(""); $("text").disabled = true;
   status(fresh ? "Starting over" : "Reading up on the project");
-  send({ type: "setup", epoch: ++epoch, hot: hotIds(), model: cfg.models ? $("model").value : undefined, face: $("faces").value,
+  send({ type: "setup", duo, epoch: ++epoch, hot: hotIds(), model: cfg.models ? $("model").value : undefined, face: $("faces").value,
     voice: localStorage.getItem(`voice:${$("faces").value}`) ?? undefined,
     speech: speechModel(), designed: localStorage.getItem(`designed:${$("faces").value}`) ?? undefined, fresh });
 }
@@ -104,7 +126,32 @@ function handle(m) {
   if (replaced) return;
   if (m.type !== "replaced" && m.epoch != null && m.epoch !== epoch) return;
   if (m.type === "ready") { ready = true; $("text").disabled = false; $("mic").disabled = micBusy; }
-  else if (m.type === "you") { turn = m.turn ?? turn; lastCue = null; newAnswer(); head.stopSpeaking(); $("you").textContent = m.text; $("said").textContent = spoken = ""; thinking = true; }
+  else if (m.type === "you") { pending = false; turn = m.turn ?? turn; lastCue = null; newAnswer(); head.stopSpeaking(); $("you").textContent = m.text; $("said").textContent = spoken = ""; thinking = true; }
+  else if (m.type === "candidate") send({ type: "candidate", text: m.text, heard: spoken });
+  else if (m.type === "ignored") pending = false;
+  else if (m.type === "accepted") {
+    pending = false;
+    interrupt();
+    send({ type: "text", text: m.text });
+    thinking = true;
+  }
+  else if (m.type === "speaker") {
+    speaker = m.index && partner?.armature ? partner : head;
+    step = m.step;
+    spoken = "";
+    $("said").textContent = "";
+    console.info("speaker", m.name);
+  }
+  else if (m.type === "drain") {
+    const check = () => {
+      if (m.epoch !== epoch || m.turn !== turn || step !== m.step) return;
+      if (speaking()) return setTimeout(check, 30);
+      send({ type: "played", turn, step, heard: spoken.trim() });
+      console.info("played", step);
+      spoken = "";
+    };
+    check();
+  }
   else if (m.type === "hot") showHot(m);
   else if (m.type === "news") news = true;
   else if (m.type === "job") showJob(m);
@@ -123,7 +170,7 @@ function handle(m) {
     if (m.words.length) lastCue = cue;
     const audioEpoch = epoch;
     const pcm = Uint8Array.from(atob(m.pcm), (c) => c.charCodeAt(0)).buffer;
-    head.speakAudio({ audio: [pcm], words: m.words, wtimes: m.wtimes, wdurations: m.wdurations, shapes: m.shapes }, { isRaw: m.part }, // parts of one sentence follow each other without a pause
+    (speaker ?? head).speakAudio({ audio: [pcm], words: m.words, wtimes: m.wtimes, wdurations: m.wdurations, shapes: m.shapes }, { isRaw: m.part }, // parts of one sentence follow each other without a pause
       (w) => {
         if (audioEpoch !== epoch || m.turn !== turn) return;
         if (lastCue === cue) lastCue = null;
@@ -133,14 +180,14 @@ function handle(m) {
       });
   }
   else if (m.type === "done") { thinking = false; console.info("timings", JSON.stringify(m.times)); }
-  else if (m.type === "error") { thinking = false; notice(m.text); ready = true; $("text").disabled = false; $("mic").disabled = micBusy; }
+  else if (m.type === "error") { pending = false; thinking = false; notice(m.text); ready = true; $("text").disabled = false; $("mic").disabled = micBusy; }
   else if (m.type === "replaced") { replaced = true; hush(); stopMic(); $("text").disabled = $("mic").disabled = true; status("Open in another tab. Reload to use it here"); ws.close(); }
 }
 
 function hush() {
   stopDrawing();
   ignoreBefore = Math.max(ignoreBefore, turn);
-  head?.stopSpeaking(); thinking = false;
+  partner?.stopSpeaking(); head?.stopSpeaking(); thinking = false;
 }
 
 function interrupt() {
@@ -212,12 +259,13 @@ async function startMic() {
         audioContext: head.audioCtx, startOnLoad: false, redemptionMs: 650, minSpeechMs: 250, preSpeechPadMs: 300,
         getStream: async () => stream, resumeStream: async () => stream,
         onFrameProcessed: (p) => { topProb = Math.max(topProb, p.isSpeech); if (p.isSpeech > 0.5) voiceAt = performance.now(); },
-        onSpeechRealStart: () => { if ($("barge").checked) interrupt(); },
+        onSpeechRealStart: () => { if (!duo && $("barge").checked) interrupt(); },
         onSpeechEnd: (a) => {
           if (!micOn || !ready || ws?.readyState !== 1 || (speaking() && !$("barge").checked)) return;
           const out = new Int16Array(a.length);
           for (let i = 0; i < a.length; i++) out[i] = Math.max(-1, Math.min(1, a[i])) * 32767;
-          thinking = true; ws.send(out.buffer);
+          if (duo) pending = true; else thinking = true;
+          ws.send(out.buffer);
         },
       });
     }
@@ -286,6 +334,13 @@ if (cfg.models) {
   };
 }
 fill($("faces"), cfg.faces, "face");
+if (duo) {
+  $("faces").value = cfg.panel[0].face;
+  $("faces").disabled = $("voice").disabled = true;
+  $("voiceRow").style.display = "none";
+  $("second").textContent = "Open second window · " + cfg.panel[1].name;
+  $("duo").parentElement.append(" · " + cfg.name + " here");
+}
 
 if (cfg.voiceModels?.length) {
   fill($("speech"), cfg.voiceModels, "voiceModel", "kokoro");
@@ -372,7 +427,8 @@ async function openTalk(t) {
 $("past").onclick = () => { $("settings").hidePopover(); $("talks").showModal(); listTalks(); };
 $("talksBack").onclick = listTalks;
 $("talksClose").onclick = () => $("talks").close();
-document.addEventListener("visibilitychange", () => document.hidden && !speaking() ? head?.stop() : head?.start());
+// TalkingHead.stop suspends the shared microphone and audio clock.
+if (!duo) document.addEventListener("visibilitychange", () => document.hidden && !speaking() ? head?.stop() : head?.start());
 
 const kind = () => cfg.faces.find((f) => f.id === $("faces").value).kind;
 const faceKind = kind();
@@ -403,6 +459,44 @@ try {
   await loadFace($("faces").value);
 } catch (e) {
   console.error(e); status(`Could not load the face: ${e.message}`); throw e;
+}
+if (duo) {
+  // Keep both players in this page. Only the canvas moves to the other screen.
+  const box = document.createElement("div");
+  box.style.cssText = "position:fixed;inset:0;pointer-events:none";
+  const { TalkingHead } = await import("talkinghead");
+  setTimeout(() => {
+    if (!second || second.closed) notice("Choose Open second window in Settings and allow pop-ups.");
+  }, 2000);
+  window.attachFace = async (win) => {
+    second = win;
+    const role = cfg.panel[1], doc = win.document;
+    doc.title = doc.querySelector("header").textContent = role.name + " · Skeptic";
+    doc.getElementById("face").append(box);
+    if (!partner) {
+      partner = window.partner = new TalkingHead(box, {
+        audioCtx: head.audioCtx, ttsEndpoint: "none", lipsyncModules: ["en"], lipsyncLang: "en",
+        pcmSampleRate: 24000, cameraView: "upper", cameraRotateEnable: false,
+      });
+      try { await loadFace(role.face, partner); }
+      catch { partner = null; notice("Could not load the second face. Reopen it in Settings."); return; }
+    }
+    partner.start();
+    partner.onResize();
+    // Chrome can pause animation frames in a covered opener. Drive both subtitle
+    // clocks from the visible window until the main page gets frames again.
+    function tick() {
+      if (win.closed || win !== second || win.document !== doc) return;
+      for (const h of [head, partner]) {
+        if (h.animate && h.isRunning && performance.now() - h.animTimeLast > 100) {
+          cancelAnimationFrame(h._raf);
+          h.animate(performance.now());
+        }
+      }
+      win.requestAnimationFrame(tick);
+    }
+    win.requestAnimationFrame(tick);
+  };
 }
 connect();
 if (sessionStorage.getItem("listen")) {

@@ -11,6 +11,7 @@ from claude_agent_sdk import (ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, 
                               create_sdk_mcp_server, tool)
 
 import transcripts
+import panel
 from board import BoardStream, INSTRUCTIONS
 
 HERE = Path(__file__).parent.resolve()
@@ -123,6 +124,7 @@ class Brain:
         self.user_turn = False  # is the model answering the user, or reading out a report?
         self.draft = None
         self.asked = ""  # the user's latest words
+        self.manages_transcript = True
         self.transcript = self.health = None  # set by the server
         self.private = ""  # project text the model has seen
         self.searches = 0  # web searches for this question
@@ -141,7 +143,7 @@ class Brain:
         seen = {p.id for p in self.known}
         if fresh := [p for p in added if p.id not in seen]:
             self.known += fresh
-            if self.transcript:
+            if self.transcript and self.manages_transcript:
                 self.transcript.move(transcripts.home(self.known))
         said = [f"{word}: {', '.join(map(named, ps))}." for word, ps in (("Added", added), ("Removed, files closed", gone)) if ps]
         self.notes.append(f"[From the app: {self.cfg.get('user_name', 'The user')} changed the hot projects. {' '.join(said)} Hot now: {', '.join(map(named, self.hot)) or 'none'}.]")
@@ -232,6 +234,8 @@ class Brain:
                 "agent": {"type": "string", "enum": ids},
                 "follow_up": {"type": "boolean", "description": "True only when this continues or answers the agent's last job on the project"}}})
         async def draft_job(a):
+            if self.cfg.get("panel") is True and not panel.permission(self.asked, False, self.cfg.get("name")):
+                return _text("Only an explicit human request can start a draft.")
             if not self.may_build():
                 return _text("Not allowed: this device or account may not start agents.")
             if self.searches:  # a web page must not be able to talk the model into a job
@@ -247,6 +251,8 @@ class Brain:
 
         @tool("send_job", "Send the drafted job, after the user has said yes to it.", {})
         async def send_job(a):
+            if self.cfg.get("panel") is True and (self.searches or not panel.permission(self.asked, True, self.cfg.get("name"))):
+                return _text("Ask the user to say yes to send it.")
             if not self.draft:
                 return _text("There is no draft to send. It may already have been sent or cancelled.")
             if not self.may_build() or not self.user_turn or self.turns <= self.draft["turn"]:

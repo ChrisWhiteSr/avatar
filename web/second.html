@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Second speaker</title>
+<link rel="stylesheet" href="style.css">
+<div id="face"></div>
+<header>Loading the second face…</header>
+<script type="module">
+  const timer = setInterval(() => {
+    if (!opener || opener.closed) return close();
+    if (opener.attachFace) {
+      clearInterval(timer);
+      opener.attachFace(window);
+    }
+  }, 150);
+</script>
