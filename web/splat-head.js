@@ -28,6 +28,25 @@ const LEAD = 60; // milliseconds
 const ease = (x) => x * x * (3 - 2 * x);
 const rand = (a, b) => a + Math.random() * (b - a);
 
+// The head's own chest is a few blurry points that stop short, and the page shows through them and through thin hair.
+// These two pictures sit behind the points: a robe that runs off the bottom of the page, and a soft copy of the head to back the hair.
+// left, top, width and height are in metres in the head's own space. follow: how much of the head's turning it copies.
+const BACKING = [
+  { file: "dude-body.webp", left: -0.3713, top: 1.5764, width: 0.7512, height: 0.6365, follow: 0.35 },
+  { file: "dude-back.webp", left: -0.1389, top: 1.8147, width: 0.2725, height: 0.2925, follow: 1 },
+];
+const NECK = [0, 1.55, 0]; // everything turns about this point
+// Drops the blurry points of the robe and lower chest, but keeps hair, which is darker and browner.
+const COLOUR_LINE = "vColor = uintToRGBAVec(sampledCenterColor.r);";
+const HIDE_CHEST = `${COLOUR_LINE}
+  { vec3 rest = uintBitsToFloat(sampledCenter), c = vColor.rgb;
+    float grey = 1.0 - smoothstep(0.28, 0.36, (c.r - c.b) / max(c.r, 0.01));
+    float robe = (1.0 - smoothstep(1.58, 1.61, rest.y)) * step(0.045, abs(rest.x)) * smoothstep(0.5, 0.6, c.r) * grey;
+    float chest = (1.0 - smoothstep(1.505, 1.535, rest.y)) * max(smoothstep(0.45, 0.6, c.r), step(abs(rest.x), 0.06));
+    float strays = max(step(rest.y, 1.505), step(rest.y, 1.6) * step(0.128, abs(rest.x)));
+    vColor.a *= 1.0 - max(strays, max(robe, chest));
+    if (vColor.a < 0.004) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; } }`;
+
 export class SplatHead {
   constructor(el, getState) {
     this.el = el;
@@ -42,6 +61,7 @@ export class SplatHead {
   }
 
   async load(url, onProgress) {
+    let backed;
     await new Promise((done, fail) => {
       GaussianSplatRenderer.getInstance(this.el, url, {
         getChatState: () => this.getState(), getExpressionData: () => this.expression(),
@@ -53,23 +73,67 @@ export class SplatHead {
         viewer.sceneRevealMode = 2; // show at once; the default fade takes half a minute on slow machines
         if (viewer.controls) viewer.controls.enabled = false;
         this.frame();
+        backed = this.back(new URL(url, location.href)).catch((e) => console.warn("no backing behind the head:", e));
         const watch = new ResizeObserver(() => this.frame());
         for (const e of [this.el, document.querySelector("footer")]) watch.observe(e);
       }, fail);
     });
+    await backed;
   }
 
-  // Fill the space above the bottom buttons, so they never cover him. The menu button is off in the corner. Captions sit on his chest. Narrow screens zoom less so his hair fits.
+  // Make him solid. The renderer does not export its 3D classes, so they are taken from the objects it made.
+  async back(url) {
+    const { viewer } = this.renderer, { skinModel, camera } = viewer, { skeleton, geometry } = skinModel;
+    const pictures = await Promise.all(BACKING.map(async (b) => {
+      const i = new Image();
+      i.src = new URL(b.file, url).href;
+      await i.decode();
+      return i;
+    }));
+    while (!viewer.splatMesh?.material?.uniforms?.headBoneIndex) await new Promise((r) => setTimeout(r, 30));
+    const points = viewer.splatMesh.material;
+    if (!points.vertexShader.includes(COLOUR_LINE)) throw new Error("the renderer has changed");
+    const up = (c) => Object.getPrototypeOf(c), Mesh = up(skinModel.constructor), Texture = up(skeleton.boneTexture.constructor);
+    const Geometry = geometry.constructor, Numbers = geometry.attributes.position.constructor, Material = points.constructor;
+    const Matrix = camera.matrixWorld.constructor, Turn = camera.quaternion.constructor, Point = camera.position.constructor;
+    BACKING.forEach(({ left, top, width, height, follow }, n) => {
+      const map = new Texture(pictures[n]);
+      map.needsUpdate = true;
+      const shape = new Geometry(), l = left, r = left + width, t = top, b = top - height;
+      shape.setAttribute("position", new Numbers(new Float32Array([l, b, 0, r, b, 0, r, t, 0, l, b, 0, r, t, 0, l, t, 0]), 3));
+      shape.setAttribute("uv", new Numbers(new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]), 2));
+      const mesh = new Mesh(shape, new Material({
+        uniforms: { map: { value: map } }, transparent: true, depthTest: false, depthWrite: false,
+        vertexShader: "varying vec2 v; void main() { v = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+        fragmentShader: "uniform sampler2D map; varying vec2 v; void main() { gl_FragColor = texture2D(map, v); }",
+      }));
+      mesh.renderOrder = n;
+      mesh.frustumCulled = false;
+      const pose = new Matrix(), turn = new Turn(), at = new Point(), size = new Point(), neck = new Point(), one = new Point(1, 1, 1);
+      mesh.onBeforeRender = () => {
+        pose.fromArray(skeleton.boneMatrices, points.uniforms.headBoneIndex.value * 16);
+        neck.set(...NECK).applyMatrix4(pose);
+        pose.decompose(at, turn, size);
+        turn.slerp(new Turn(), 1 - follow);
+        at.set(...NECK).applyQuaternion(turn);
+        mesh.matrixWorld.compose(neck.sub(at), turn, one);
+      };
+      viewer.threeScene.add(mesh);
+    });
+    points.vertexShader = points.vertexShader.replace(COLOUR_LINE, HIDE_CHEST);
+    points.needsUpdate = true;
+  }
+
+  // The picture covers the whole page so his body runs off the bottom. His head fills the space above the bottom buttons, so they never cover it. The menu button is off in the corner. Captions sit on his chest. Narrow screens zoom less so his hair fits.
   // Magnify rather than move the camera: seen from closer or lower, hidden parts of his hair show through his forehead.
   frame() {
-    this.el.style.bottom = `${document.querySelector("footer").offsetHeight}px`;
-    const { camera, controls } = this.renderer.viewer, w = this.el.clientWidth, h = this.el.clientHeight;
-    if (!w || !h) return;
+    const { camera, controls } = this.renderer.viewer, w = this.el.clientWidth, full = this.el.clientHeight, h = full - document.querySelector("footer").offsetHeight;
+    if (!w || h <= 0) return;
     camera.position.set(0, 1.705, 0.56);
     camera.lookAt(0, 1.705, 0);
     controls?.target.set(0, 1.705, 0);
-    camera.zoom = 1.4 * Math.min(1, w / h / 0.68);
-    camera.setViewOffset(w, h, 0, h * 0.225, w, h); // slide the picture up
+    camera.zoom = 1.4 * Math.min(1, w / h / 0.68) * h / full;
+    camera.setViewOffset(w, full, 0, full / 2 - h * 0.275, w, full); // slide the picture up
   }
 
   get isAudioPlaying() { return this.clips.some((c) => c.end > this.audioCtx.currentTime); }

@@ -320,6 +320,16 @@ try {
     });
   }
   window.head = head;
+  if (faceKind !== "splat") {
+    // Frame the face above the buttons, but draw down to the bottom of the page so the body is never cut off in mid-air
+    const frame = () => {
+      const w = $("face").clientWidth, full = $("face").clientHeight, h = full - 180;
+      if (!w || h <= 0) return;
+      head.camera.zoom = h / full;
+      head.camera.setViewOffset(w, full, 0, 90, w, full);
+    };
+    new ResizeObserver(frame).observe($("face"));
+  }
   await loadFace($("faces").value);
 } catch (e) {
   console.error(e); status(`Could not load the face: ${e.message}`); throw e;

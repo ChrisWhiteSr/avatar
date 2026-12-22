@@ -37,8 +37,20 @@ const [url, dir] = process.argv.slice(2);
   await p.setViewportSize({ width: 390, height: 780 }); await p.waitForTimeout(1500); await p.screenshot({ path: `${dir}/dude-phone.png` });
   for (const [width, height] of [[390, 780], [360, 640], [768, 1024], [1366, 768], [1920, 1080]]) {
     await p.setViewportSize({ width, height }); await p.waitForTimeout(700);
-    const gap = await p.evaluate(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(), f = r("#face canvas"); const m = r("#menu"); return [f.width * 0.5 - (f.right - m.left) - f.height * 0.12, r("footer").top - f.bottom, f.height]; });
-    if (gap[0] < -1 || gap[1] < -1 || gap[2] < 200) fail(`buttons cover the head at ${width}x${height}`, gap);
+    const gap = await p.evaluate(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(), f = r("#face canvas"); const m = r("#menu"), room = r("footer").top; return [f.width * 0.5 - (f.right - m.left) - room * 0.12, f.bottom - innerHeight, room]; });
+    // Nothing shows through him: his face and chest look the same on a black page and a white one
+    const seen = [];
+    await p.evaluate(() => { window.realFrame = requestAnimationFrame; window.held = []; window.requestAnimationFrame = (f) => held.push(f); }); // hold still
+    await p.waitForTimeout(400);
+    for (const colour of ["#000", "#fff"]) { await p.evaluate((c) => { document.body.style.background = c; for (const e of document.querySelectorAll("footer,main")) e.style.opacity = 0; }, colour); seen.push((await p.screenshot()).toString("base64")); }
+    await p.evaluate(() => { document.body.style.background = ""; for (const e of document.querySelectorAll("footer,main")) e.style.opacity = ""; window.requestAnimationFrame = realFrame; held.forEach((f) => realFrame(f)); });
+    const through = await p.evaluate(async (shots) => {
+      const [a, b] = await Promise.all(shots.map(async (s) => { const i = new Image(); i.src = `data:image/png;base64,${s}`; await i.decode(); const c = Object.assign(document.createElement("canvas"), { width: innerWidth, height: innerHeight }).getContext("2d"); c.drawImage(i, 0, 0); return c; }));
+      const room = innerHeight - document.querySelector("footer").offsetHeight;
+      return [0.25, 0.55, 0.8, 0.95].map((y) => { const box = [innerWidth / 2 - 40, room * y - 10, 80, 20], [d, e] = [a, b].map((c) => c.getImageData(...box).data); let n = 0; for (let k = 0; k < d.length; k++) n += Math.abs(d[k] - e[k]); return n / d.length; });
+    }, seen);
+    if (Math.max(...through) > 12) fail(`the page shows through him at ${width}x${height}`, through);
+    if (gap[0] < -1 || Math.abs(gap[1]) > 1 || gap[2] < 200) fail(`buttons cover the head at ${width}x${height}`, gap);
   }
   await b.close(); console.log(bad ? "FAILED" : "PASSED"); process.exit(bad ? 1 : 0);
 })().catch((e) => { console.log("FAIL", e.message.split("\n")[0]); process.exit(1); });
