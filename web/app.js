@@ -241,6 +241,8 @@ async function stopMic() {
 $("mics").onchange = async () => { localStorage.setItem("mic", $("mics").value); if (micOn) { await stopMic(); await startMic(); } };
 
 // ---------- controls ----------
+// The Dude's renderer moves its camera with W, A, S and D, and would swallow them while you type
+document.addEventListener("keydown", (e) => e.stopPropagation());
 const fill = (el, items, key, fallback) => {
   el.append(...items.map((x) => new Option(x.label, x.id)));
   const saved = localStorage.getItem(key);
