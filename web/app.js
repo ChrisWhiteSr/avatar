@@ -84,11 +84,16 @@ setInterval(async () => {
   if (!(await updated())) send({ type: "news" });
 }, 500);
 
+// Says when Kokoro is standing in for the chosen voice model
+function voiceNote(text) { $("voiceNote").textContent = text; $("voiceNote").hidden = !text; }
+const speechModel = () => cfg.voiceModels?.length ? $("speech").value : "kokoro";
+
 function setup(fresh = false) {
-  ready = false; hush(); $("text").disabled = true;
+  ready = false; hush(); voiceNote(""); $("text").disabled = true;
   status(fresh ? "Starting over" : "Reading up on the project");
   send({ type: "setup", epoch: ++epoch, project: $("project").value, model: cfg.models ? $("model").value : undefined, face: $("faces").value,
-    voice: localStorage.getItem(`voice:${$("faces").value}`) ?? undefined, fresh });
+    voice: localStorage.getItem(`voice:${$("faces").value}`) ?? undefined,
+    speech: speechModel(), designed: localStorage.getItem(`designed:${$("faces").value}`) ?? undefined, fresh });
 }
 
 function handle(m) {
@@ -101,6 +106,7 @@ function handle(m) {
   else if (m.type === "news") news = true;
   else if (m.type === "job") showJob(m);
   else if (m.type === "notice") notice(m.text);
+  else if (m.type === "voice") voiceNote(m.text);
   else if (m.type === "looking") thinking = "looking";
   else if (m.type === "nothing") thinking = false;
   else if (m.type === "say") {
@@ -108,7 +114,7 @@ function handle(m) {
     turn = m.turn;
     const audioEpoch = epoch;
     const pcm = Uint8Array.from(atob(m.pcm), (c) => c.charCodeAt(0)).buffer;
-    head.speakAudio({ audio: [pcm], words: m.words, wtimes: m.wtimes, wdurations: m.wdurations, shapes: m.shapes }, {},
+    head.speakAudio({ audio: [pcm], words: m.words, wtimes: m.wtimes, wdurations: m.wdurations, shapes: m.shapes }, { isRaw: m.part }, // parts of one sentence follow each other without a pause
       (w) => { if (audioEpoch !== epoch || m.turn !== turn) return; spoken += w; $("said").className = "speech"; $("said").innerHTML = ""; $("said").append(Object.assign(document.createElement("span"), { textContent: spoken })); });
   }
   else if (m.type === "done") { thinking = false; console.info("timings", JSON.stringify(m.times)); }
@@ -263,24 +269,24 @@ if (cfg.models) {
 }
 fill($("faces"), cfg.faces, "face");
 
+if (cfg.voiceModels?.length) {
+  fill($("speech"), cfg.voiceModels, "voiceModel", "kokoro");
+  $("speechRow").hidden = false;
+  $("speech").onchange = () => { localStorage.setItem("voiceModel", $("speech").value); syncVoice(); setup(); };
+}
+
+// Kokoro has its own voices. The other models share a set of invented ones. Each face remembers one of both.
 function syncVoice() {
-  if (!cfg.voices?.length || !$("voice")) return;
-  const face = cfg.faces.find(f => f.id === $("faces").value);
-  const picker = $("voice");
-  const stock = face.voice === "am_michael";
+  const face = cfg.faces.find((f) => f.id === $("faces").value), picker = $("voice"), kokoro = speechModel() === "kokoro";
+  const voices = kokoro ? cfg.voices ?? [] : cfg.designedVoices, key = `${kokoro ? "voice" : "designed"}:${face.id}`;
+  const usual = kokoro ? (face.voice === "am_michael" ? "stock" : "") : face.designed ?? voices[0]?.id;
+  $("voiceRow").hidden = !voices.length;
   picker.replaceChildren();
-  if (!stock) picker.add(new Option("Face default", ""));
-  for (const v of cfg.voices) {
-    const option = new Option(v.id === "stock" ? "Michael" : v.label, v.id);
-    option.title = v.note;
-    picker.add(option);
-  }
-  const saved = localStorage.getItem(`voice:${face.id}`);
-  if (cfg.voices.some(v => v.id === saved)) picker.value = saved;
-  else if (stock) picker.value = "stock";
-  $("voiceRow").hidden = false;
+  if (!usual) picker.add(new Option("Face default", ""));
+  for (const v of voices) picker.add(Object.assign(new Option(v.id === "stock" ? "Michael" : v.label, v.id), { title: v.note }));
+  const saved = localStorage.getItem(key);
+  picker.value = voices.some((v) => v.id === saved) ? saved : usual;
   picker.onchange = () => {
-    const key = `voice:${face.id}`;
     if (picker.value) localStorage.setItem(key, picker.value);
     else localStorage.removeItem(key);
     setup();

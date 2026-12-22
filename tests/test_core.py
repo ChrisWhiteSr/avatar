@@ -6,9 +6,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from knowledge import Project, discover_projects
-from speech import Chunker, sounds
+from speech import RATE, Chunker, sounds
 
 
 class Knowledge(unittest.TestCase):
@@ -348,6 +350,104 @@ class Chunks(unittest.TestCase):
         self.assertAlmostEqual(out[0][1], 0.45)
         for a, b in zip(out, out[1:]):
             self.assertAlmostEqual(a[2], b[1])
+
+
+def beeps(*spans, end):
+    """A stand-in for speech: sound during the spans, silence between them."""
+    a = np.zeros(int(end * RATE), np.float32)
+    for s, e in spans:
+        a[int(s * RATE):int(e * RATE)] = 0.1
+    return a
+
+
+class VoiceModels(unittest.TestCase):
+    WORDS = [["One,", "one", "w"], ["two", "two", "t"], ["three.", "three", "p"]]
+    TIMES = [[0.1, 0.9], [1.2, 2.0], [2.3, 3.0]]
+
+    def align(self, missed=()):
+        def run(audio, words, finished=True):
+            n = len(audio) / RATE
+            known = [i for i, (s, e) in enumerate(self.TIMES) if finished or e + 0.1 < n and i not in missed]
+            return [[self.WORDS[i][0], *self.TIMES[i]] for i in known], [["PP", *self.TIMES[i], i] for i in known]
+        return run
+
+    def speak(self, align):
+        from engines import pieces
+        a = beeps(*self.TIMES, end=3.3)
+        step = RATE // 2
+        return a, list(pieces((a[i:i + step] for i in range(0, len(a), step)), self.WORDS, align, clock=lambda: 0))
+
+    def test_a_sentence_in_pieces_keeps_every_word_and_sound(self):
+        a, out = self.speak(self.align())
+        self.assertGreater(len(out), 1)
+        self.assertEqual([w for p in out for w in p["words"]], ["One,", "two", "three."])
+        self.assertEqual([p["left"] for p in out][-1], "")
+        self.assertEqual(out[0]["left"], "two three.")
+        loud = sum(int((np.abs(np.frombuffer(p["pcm"], "<i2")) > 300).sum()) for p in out)
+        self.assertAlmostEqual(loud, int((a > 0).sum()), delta=5)
+        for p in out:
+            self.assertTrue(all(t <= len(p["pcm"]) / 48 for t in p["wtimes"]))
+
+    def test_a_missed_last_word_still_gets_its_caption(self):
+        _, out = self.speak(self.align(missed=(2,)))
+        self.assertEqual([w for p in out for w in p["words"]], ["One,", "two", "three."])
+
+    def test_numbers_are_written_out(self):
+        from align import say_number
+        for shown, said in {"22nd": "twenty-second", "$3.50": "three dollars and fifty cents", "40%": "forty percent", "2026": "twenty twenty-six",
+                            "1,250": "one thousand, two hundred and fifty", "3:30": "three thirty", "1970s": "nineteen seventies", "GPU": "GPU"}.items():
+            self.assertEqual(say_number(shown), said)
+
+    def test_letters_are_found_in_order(self):
+        from align import best_path
+        likely = np.log(np.full((8, 4), 0.01))  # 0 is the blank; the sound is b, blank, a, a, blank, a
+        for t, c in enumerate([0, 1, 0, 2, 2, 0, 2, 0]):
+            likely[t, c] = 0
+        self.assertEqual(best_path(likely, [1, 2, 2], 0, True), [(1, 2), (3, 5), (6, 7)])
+
+
+class VoiceFallback(unittest.IsolatedAsyncioTestCase):
+    async def speak(self, say, interrupt=False):
+        import server
+        talk = server.Talk(Mock(headers={}, send_text=AsyncMock()))
+        talk.engine, talk.designed, talk.turn, sent = "qwen", "willow", 1, []
+        talk.send = AsyncMock(side_effect=lambda **m: sent.append(m))
+        speech = Mock(say=say, speak=Mock(side_effect=lambda text, voice: {"pcm": b"", "words": text.split()}))
+        with patch.object(server, "speech", speech), patch.object(server, "VOICE_MODELS", {"qwen": {"label": "Qwen"}}):
+            out = []
+            async for p in talk._speak(1, "One two three."):
+                out.append(p)
+                if interrupt:
+                    talk.turn = 2
+        return out, sent, speech
+
+    async def test_kokoro_says_only_what_is_left(self):
+        from remote_speech import Unavailable
+
+        def say(*_):
+            yield {"pcm": b"", "words": ["One"], "left": "two three."}
+            raise Unavailable("it stopped working")
+        out, sent, _ = await self.speak(say)
+        self.assertEqual([p["words"] for p in out], [["One"], ["two", "three."]])
+        self.assertEqual([m["text"] for m in sent], ["Speaking with Kokoro. Qwen: it stopped working"])
+
+    async def test_nothing_to_report_when_it_works(self):
+        out, sent, speech = await self.speak(lambda *_: (p for p in [{"pcm": b"", "words": ["One", "two", "three."], "left": ""}]))
+        self.assertEqual((len(out), sent), (1, []))
+        speech.speak.assert_not_called()
+
+    async def test_an_interruption_hangs_up(self):
+        import threading
+        hung_up = threading.Event()
+
+        def say(_text, _engine, _voice, stop):
+            yield {"pcm": b"", "words": ["One"], "left": "two three."}
+            stop.wait(5)
+            hung_up.set()
+        out, _, speech = await self.speak(say, interrupt=True)
+        self.assertEqual(len(out), 1)
+        self.assertTrue(hung_up.wait(2))
+        speech.speak.assert_not_called()
 
 
 if __name__ == "__main__":

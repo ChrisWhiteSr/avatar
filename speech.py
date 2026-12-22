@@ -48,21 +48,26 @@ class Speech:
                 shapes += [[shape, offset + s / pitch, offset + e / pitch] for shape, s, e in sounds(r.phonemes, r.pred_dur.tolist())]
             audio.append(a)
             offset += len(a) / RATE
-        if not audio:
-            return None
-        a = np.concatenate(audio)
-        loud = np.flatnonzero(np.abs(a) > 0.01)
-        if not len(loud):
-            return None
-        lo, hi = max(0, loud[0] - 1_200), min(len(a), loud[-1] + 3_600)
-        cut = lo / RATE
-        return {
-            "pcm": (np.clip(a[lo:hi], -1, 1) * 32767).astype("<i2").tobytes(),
-            "words": [w for w, _, _ in words],
-            "wtimes": [max(0, round((s - cut) * 1000)) for _, s, _ in words],
-            "wdurations": [max(40, round((e - s) * 1000)) for _, s, e in words],
-            "shapes": [[v, round((s - cut) * 1000), min(round((e - cut) * 1000), round((loud[-1] - lo) / RATE * 1000))] for v, s, e in shapes],
-        }
+        return pack(np.concatenate(audio), words, shapes) if audio else None
+
+
+def pack(a, words, shapes, first=True, last=True):
+    """Speech as the page wants it: 16-bit PCM, and times in milliseconds. Silence is trimmed off the ends, or off the
+    outer end only when this is one piece of a sentence. words and shapes are [text or shape, start, end] in seconds."""
+    loud = np.flatnonzero(np.abs(a) > 0.01)
+    if not len(loud):
+        return None
+    lo = max(0, loud[0] - 1_200) if first else 0
+    hi = min(len(a), loud[-1] + 3_600) if last else len(a)
+    cut = lo / RATE
+    end = round((loud[-1] - lo) / RATE * 1000)
+    return {
+        "pcm": (np.clip(a[lo:hi], -1, 1) * 32767).astype("<i2").tobytes(),
+        "words": [w for w, _, _ in words],
+        "wtimes": [max(0, round((s - cut) * 1000)) for _, s, _ in words],
+        "wdurations": [max(40, round((e - s) * 1000)) for _, s, e in words],
+        "shapes": [[v, round((s - cut) * 1000), min(round((e - cut) * 1000), end)] for v, s, e in shapes],
+    }
 
 
 def deepen(a, pitch):

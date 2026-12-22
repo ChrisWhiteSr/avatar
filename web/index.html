@@ -20,6 +20,7 @@
   <div id="settings" popover>
     <label>Topic <select id="project"></select></label>
     <label>Face <select id="faces"></select></label>
+    <label id="speechRow" hidden>Voice model <select id="speech"></select></label>
     <label id="voiceRow" hidden>Voice <select id="voice"></select></label>
     <label id="modelRow" hidden>Model <select id="model" title="Each model has its own conversation for this topic"></select></label>
     <label id="bargein" class="check"><input id="barge" type="checkbox" checked> Let me interrupt by speaking</label>
@@ -42,6 +43,7 @@
   <div id="talksBody"></div>
 </dialog>
 <footer>
+  <p id="voiceNote" role="status" hidden></p>
   <p id="status" role="status">Loading the face</p>
   <div id="bar">
     <button id="mic" type="button" disabled>Start talking</button>

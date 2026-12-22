@@ -20,6 +20,7 @@ from builders import Builders
 import transcripts
 from subscriptions import SubscriptionBrain
 from knowledge import discover_projects
+from remote_speech import RemoteSpeech, Stop, Unavailable
 from speech import Chunker, Speech
 
 HERE = Path(__file__).parent
@@ -37,6 +38,9 @@ def default_project(items):
 
 FACES = {f["id"]: f for f in CFG["faces"]}
 VOICES = {v["id"]: v for v in CFG.get("voices", [])}
+# The larger voice models need the GPU worker. Kokoro is always there
+VOICE_MODELS = {m["id"]: m for m in CFG.get("voice_models", [])} if CFG.get("speech_url") else {}
+DESIGNED = {v["id"]: v for v in CFG.get("designed_voices", [])}
 log = logging.getLogger("avatar")
 ears, mouth = ThreadPoolExecutor(1), ThreadPoolExecutor(1)
 speech = None
@@ -53,7 +57,6 @@ async def life(app):
     vocab = ", ".join([CFG["name"], *(p["label"] for p in CFG["projects"])])
     speech = await asyncio.to_thread(Speech, CFG["whisper_model"], vocab)
     if CFG.get("speech_url"):
-        from remote_speech import RemoteSpeech
         speech = RemoteSpeech(speech, CFG["speech_url"])
     log.info("ready")
     watcher = asyncio.create_task(watch_jobs())
@@ -86,6 +89,10 @@ def web_version():
     return str(max(p.stat().st_mtime_ns for p in (HERE / "web").iterdir() if p.is_file()))
 
 
+def finish(pieces):
+    pieces.close()  # hangs up, which stops the model
+
+
 async def get_brain(pid, fresh=False):
     async with brains_lock:
         if fresh and pid in brains:
@@ -110,7 +117,9 @@ class Talk:
         self.turn = 0
         self.project = default_project(projects())
         self.model = CFG["model"]
-        self.voice = next(iter(FACES.values()))["voice"]
+        self.voice = next(iter(FACES.values()))["voice"]  # for Kokoro
+        self.engine, self.designed = "kokoro", None  # another voice model, and the voice it speaks with
+        self.engine_note = ""
         self.cut_off = None
         self.tasks = set()
         self.epoch = 0
@@ -258,18 +267,65 @@ class Talk:
             log.info("turn times %s", times)
 
     async def _voice(self, turn, queue, t0, times):
-        loop = asyncio.get_running_loop()
         while (text := await queue.get()) is not None:
             if turn != self.turn:
                 continue
             try:
-                a = await loop.run_in_executor(mouth, speech.speak, text, self.voice)
+                async for a in self._speak(turn, text):
+                    if turn != self.turn:
+                        break
+                    times.setdefault("first_sound", round(time.monotonic() - t0, 2))
+                    part = a.pop("left", None) is not None
+                    await self.send(type="say", turn=turn, text=text, part=part, pcm=base64.b64encode(a.pop("pcm")).decode(), **a)
             except Exception:
                 log.exception("could not speak a sentence")
-                continue
-            if a and turn == self.turn:
-                times.setdefault("first_sound", round(time.monotonic() - t0, 2))
-                await self.send(type="say", turn=turn, text=text, pcm=base64.b64encode(a.pop("pcm")).decode(), **a)
+
+    async def _speak(self, turn, text):
+        """The sentence in one or more pieces. Whatever the chosen voice model can't say, Kokoro does."""
+        loop = asyncio.get_running_loop()
+        if self.engine != "kokoro":
+            stop = Stop()
+            pieces = speech.say(text, self.engine, self.designed, stop)
+            ask = None
+            try:
+                while True:
+                    ask = loop.run_in_executor(mouth, next, pieces, None)
+                    while not (await asyncio.wait([ask], timeout=0.05))[0]:
+                        if turn != self.turn:
+                            stop.set()
+                            return
+                    if (a := ask.result()) is None:
+                        await self.voice_note("")
+                        return
+                    text = a["left"]
+                    yield a
+            except Unavailable as e:
+                await self.voice_note(str(e))
+                if not text:
+                    return
+            finally:
+                stop.set()
+                loop.run_in_executor(mouth, finish, pieces)
+        a = await loop.run_in_executor(mouth, speech.speak, text, self.voice)
+        if a:
+            yield a
+
+    async def voice_note(self, problem):
+        """Tell the page when Kokoro stands in for the chosen voice model, and when that is over."""
+        note = f"Speaking with Kokoro. {VOICE_MODELS[self.engine]['label']}: {problem}" if problem else ""
+        if note != self.engine_note:
+            self.engine_note = note
+            log.info("voice model %s: %s", self.engine, problem or "in use")
+            await self.send(type="voice", text=note)
+
+    async def load_voice(self, scope):
+        """Get the chosen voice model ready, and say so when it is."""
+        while scope == self.scope and current is self and self.engine != "kokoro":
+            state = await asyncio.to_thread(speech.prepare, self.engine)
+            if scope != self.scope:
+                return
+            await self.voice_note({"ready": "", "loading": "it is still loading"}.get(state["state"], state.get("problem")))
+            await asyncio.sleep({"ready": 600, "loading": 2}.get(state["state"], 30))
 
     async def control(self, m):
         kind = m.get("type")
@@ -303,7 +359,13 @@ class Talk:
                 return await self.send(type="error", text="Project unavailable. Reload and select another topic.")
             self.project = project
             if m.get("face") in FACES:
-                self.voice = VOICES.get(m.get("voice")) or FACES[m["face"]]["voice"]
+                face = FACES[m["face"]]
+                self.voice = VOICES.get(m.get("voice")) or face["voice"]
+                self.designed = m["designed"] if m.get("designed") in DESIGNED else face.get("designed", next(iter(DESIGNED), None))
+            self.engine = m["speech"] if m.get("speech") in VOICE_MODELS else "kokoro"
+            self.engine_note = ""
+            if self.engine != "kokoro":
+                self.spawn(self.load_voice(self.scope))
             self.spawn(self.warm(self.turn, self.session, bool(m.get("fresh"))))
 
     async def answer_draft(self, send):
@@ -375,7 +437,8 @@ def config():
     return {"version": web_version(), "models": CFG["models"], "defaultModel": CFG["model"], "name": CFG["name"],
             "defaultProject": default_project(items),
             "projects": [{"id": p.id, "label": p.label} for p in ordered], "faces": CFG["faces"],
-            "voices": [{k: v[k] for k in ("id", "label", "note")} for v in VOICES.values()]}
+            "voices": [{k: v[k] for k in ("id", "label", "note")} for v in VOICES.values()],
+            "voiceModels": [{"id": m["id"], "label": m["label"]} for m in VOICE_MODELS.values()], "designedVoices": list(DESIGNED.values())}
 
 
 @app.get("/transcripts")

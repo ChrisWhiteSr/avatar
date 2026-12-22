@@ -24,12 +24,12 @@ user_name: Friend         # what it calls you
 projects:
   - {id: avatar, label: This avatar, path: ~/Code/avatar}
 
-# Kokoro voices: https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md
+# voice is for Kokoro (https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md), designed for the other voice models
 faces:
-  - {id: brunette, label: Woman 1, file: brunette.glb, body: F, voice: af_heart}
-  - {id: avaturn, label: Woman 2, file: avaturn.glb, body: F, voice: af_bella}
-  - {id: avatarsdk, label: Man, file: avatarsdk.glb, body: M, voice: am_michael}
-  - {id: dude, label: The Dude, file: dude.zip, kind: splat, voice: am_michael}
+  - {id: brunette, label: Woman 1, file: brunette.glb, body: F, voice: af_heart, designed: willow}
+  - {id: avaturn, label: Woman 2, file: avaturn.glb, body: F, voice: af_bella, designed: june}
+  - {id: avatarsdk, label: Man, file: avatarsdk.glb, body: M, voice: am_michael, designed: sam}
+  - {id: dude, label: The Dude, file: dude.zip, kind: splat, voice: am_michael, designed: dude}
 
 # Recipes for the Dude, picked at /voices.html. blend averages Kokoro voices (repeat a name to weight it),
 # pitch below 1 is deeper, grit adds gravel. After a change: .venv/bin/python scripts/voice_samples.py, then restart.
@@ -41,6 +41,19 @@ voices:
   - {id: rambler, label: Rambler, note: "More ups and downs, a storyteller", blend: "am_puck,am_onyx", speed: 0.88, pitch: 0.96, grit: 0.15}
   - {id: surfer, label: Old surfer, note: "Lighter and sun-worn", blend: "am_michael,am_fenrir", speed: 0.86, pitch: 0.89, grit: 0.25}
   - {id: worn, label: Worn in, note: "The slowest and roughest", blend: "am_echo,am_onyx", speed: 0.83, pitch: 0.92, grit: 0.5}
+
+# Voice models for the settings menu. All but Kokoro need speech_url and the extra setup in SPEECH.md.
+voice_models:
+  - {id: kokoro, label: Kokoro}
+  - {id: chatterbox, label: Chatterbox Turbo}
+  - {id: qwen, label: Qwen3-TTS}
+# Invented voices for the models other than Kokoro, made by scripts/design_voices.py. No real person was copied.
+designed_voices:
+  - {id: willow, label: Willow, note: "Woman, warm and relaxed"}
+  - {id: june, label: June, note: "Woman, bright and lively"}
+  - {id: sam, label: Sam, note: "Man, calm and clear"}
+  - {id: dude, label: The Dude, note: "Man, deep and laid back"}
+  - {id: dude-gravel, label: Old gravel, note: "Man, low and raspy"}
 
 # Coding agents the avatar can hand jobs to, through the t3 command (T3 Code). Every job needs a yes from you first.
 # These agents can change files and run commands. allow lists the Tailscale logins that may use this; the computer it runs on always may.

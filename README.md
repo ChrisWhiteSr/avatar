@@ -11,7 +11,7 @@ Made for one person on a private network. It has no login, so do not put it on t
 
 ## How it works
 
-    microphone -> browser detects speech -> Whisper -> selected subscription model -> Kokoro voice -> 3D face in the browser
+    microphone -> browser detects speech -> Whisper -> selected subscription model -> voice model -> 3D face in the browser
 
 - `server.py`: web server and conversation turns, including interruptions
 - `brain.py`: one open Claude session per project, signed in with the Claude plan. API key variables are removed on purpose
@@ -20,6 +20,7 @@ Made for one person on a private network. It has no login, so do not put it on t
 - `transcripts.py`: saves conversations as Markdown and lists them for the page
 - `speech.py`: speech to text, text to speech, sentence splitting
 - `remote_speech.py`: optional. Sends speech to a graphics card on another machine, and uses this one whenever that fails. See [SPEECH.md](SPEECH.md)
+- `engines.py`, `align.py`: the larger voice models on that graphics card, and the timing of their words and mouth shapes
 - `web/`: the page. The face is [TalkingHead](https://github.com/met4citizen/TalkingHead)
 
 ## Saved conversations
@@ -60,6 +61,21 @@ The additional providers require Linux bubblewrap (bwrap), codex login with
 ChatGPT, and agy login for Google. The service user needs the CLIs on PATH.
 The isolated CLI processes have read-only sign-in files. Refresh expired
 sign-ins in the regular CLI. No API key fallback is configured.
+
+## Voice model picker
+
+Choose Voice model in the settings menu. The browser remembers it, and each face remembers its voice for Kokoro and for the others.
+Kokoro is the default and always works. The other two need the graphics card setup in [SPEECH.md](SPEECH.md).
+
+| Model | First sound after a sentence is ready | Graphics memory | Code and weights |
+| --- | --- | --- | --- |
+| Kokoro | 0.1 to 0.25 s | about 1 GB, with Whisper | Apache-2.0, Apache-2.0 |
+| Chatterbox Turbo | 0.7 to 1.4 s | 4.3 GB more | MIT, MIT. Marks its audio with an inaudible watermark |
+| Qwen3-TTS 1.7B | 1.0 to 1.7 s | 5.2 GB more | Apache-2.0, Apache-2.0 |
+
+Measured on an RTX 3060. Only one of the larger models is loaded at a time. Picking one takes about 15 seconds to load. It is unloaded after 30 minutes without use.
+Until it is ready, or if it fails, Kokoro speaks and the page says why. Their voices, in `voices/`, were invented by Qwen's VoiceDesign from
+the descriptions in `scripts/design_voices.py`. No real person was copied.
 
 ## Get things built by talking
 
@@ -104,6 +120,7 @@ Test against a second copy (`AVATAR_PORT=8997 AVATAR_STATE=/tmp/jobs.json AVATAR
     PLAYWRIGHT=<path to playwright-core> node tests/dude.cjs "<url>/?face=dude" <screenshot dir>
     PLAYWRIGHT=<path to playwright-core> node tests/transcripts.cjs <url> <screenshot dir>
     PLAYWRIGHT=<path to playwright-core> node tests/voice.cjs <url> <screenshot dir>
+    PLAYWRIGHT=<path to playwright-core> node tests/voice_models.cjs <url> <screenshot dir> [face] [down]    # down: with speech_url pointing nowhere
     PLAYWRIGHT=<path to playwright-core> node tests/jobs.cjs <url> <folder>    # starts a real agent. Its default topic must be a throwaway folder: see the file
 
 Microphone trouble: `journalctl --user -u avatar | grep " mic "` shows which microphone was used, its loudest level, and any browser error.
@@ -132,4 +149,4 @@ Use diffusers 0.32.2. 0.30.3 runs without errors but gives a scrambled face.
 - Browser drawing: [gaussian-splat-renderer-for-lam](https://www.npmjs.com/package/gaussian-splat-renderer-for-lam) and [TalkingHead](https://github.com/met4citizen/TalkingHead). TalkingHead's sample avatars have their own terms
 - The Dude's robe: `web/heads/dude-body.webp`, made from `portraits/a.png` with ChatGPT's image tool
 - Background: `web/study.jpg`, a study at night, generated for this project with ChatGPT's image tool and softened slightly. The earlier beach, `web/beach.jpg`, was made the same way. To switch, change `study.jpg` to `beach.jpg` at the top of `web/style.css`
-- Voice: [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M). Hearing: [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and [Silero VAD](https://github.com/ricky0123/vad)
+- Voice: [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), [Chatterbox Turbo](https://huggingface.co/ResembleAI/chatterbox-turbo), [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) through [faster-qwen3-tts](https://github.com/andimarafioti/faster-qwen3-tts). Lip sync for the last two: [wav2vec2](https://huggingface.co/facebook/wav2vec2-base-960h). Hearing: [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and [Silero VAD](https://github.com/ricky0123/vad)

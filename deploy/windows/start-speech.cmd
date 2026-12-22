@@ -2,8 +2,11 @@
 rem Runs the speech worker and starts it again if it stops, for example when the graphics card was full.
 cd /d "%~dp0"
 set "HF_HUB_CACHE=%CD%"
+if exist models set "HF_HUB_CACHE=%CD%\models"
 set "HF_HUB_OFFLINE=1"
 set "PYTHONUNBUFFERED=1"
+set "PYTHONIOENCODING=utf-8"
+set "TQDM_DISABLE=1"
 set "PATH=%CD%\.venv\Lib\site-packages\torch\lib;%PATH%"
 :again
 if exist worker.log move /y worker.log worker.previous.log >nul

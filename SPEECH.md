@@ -4,8 +4,9 @@ The avatar always warms its CPU models. Set `speech_url` in the private
 config only after the GPU worker is ready. Remove the setting to stay local.
 A failed request retries on CPU and bypasses both remote operations for ten
 seconds. Deadlines are 450 ms for transcription and 650 ms for synthesis.
-Long utterances may therefore finish on CPU. The worker processes one
-request at a time and returns 503 when busy.
+Long utterances may therefore finish on CPU. The worker hears and speaks at
+the same time, but does one of each, and returns 503 when busy. The larger
+voice models have their own deadlines, in `WAIT` in remote_speech.py.
 
 On a trusted GPU machine, copy speech.py and speech_worker.py into a private
 directory. Use Python 3.12 and a CUDA-compatible driver. For example on Linux
@@ -65,6 +66,28 @@ The first line adds a scheduled task, AvatarSpeech, that starts at boot before a
 worker if it stops. The second keeps Tailscale connected when nobody is signed in. Without it the
 avatar uses its own CPU until someone does. The Tailscale Serve route above is remembered across restarts.
 
-To give the card to something else, run `Stop-ScheduledTask AvatarSpeech`, and `Start-ScheduledTask AvatarSpeech`
-to take it back. The avatar switches over by itself both ways. `Disable-ScheduledTask AvatarSpeech` keeps it off after a reboot.
+To give the card to something else, double-click `speech-off.cmd` in that folder, and `speech-on.cmd` to take it back.
+The avatar switches over by itself both ways. Stopping the scheduled task alone is not enough: Python keeps running and keeps the memory.
+`Disable-ScheduledTask AvatarSpeech` keeps it off after a reboot.
 The latest output is in `worker.log`, and the run before it in `worker.previous.log`.
+
+## The larger voice models (Windows)
+
+Chatterbox Turbo and Qwen3-TTS need about 20 GB of disk and, with Whisper and Kokoro, up to 7 GB of graphics memory.
+Set up as above, also copy align.py, engines.py and the `voices` folder, then:
+
+```bat
+uv pip install torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128
+uv pip install faster-qwen3-tts==0.5.4 transformers==5.15.1 num2words librosa==0.11.0 pyloudnorm omegaconf einops onnx safetensors importlib-metadata
+uv pip install --no-deps chatterbox-tts==0.1.7 s3tokenizer conformer==0.3.2 resemble-perth diffusers==0.29.0
+set "HF_HUB_CACHE=%CD%\models"
+.venv\Scripts\hf.exe download Qwen/Qwen3-TTS-12Hz-1.7B-Base
+.venv\Scripts\hf.exe download ResembleAI/chatterbox-turbo --exclude s3gen.safetensors
+.venv\Scripts\hf.exe download facebook/wav2vec2-base-960h --exclude "*.h5" --exclude "*.msgpack"
+.venv\Scripts\hf.exe download hexgrad/Kokoro-82M --exclude "samples/*"
+.venv\Scripts\hf.exe download Systran/faster-whisper-base.en
+```
+
+Keep transformers at 5.15.1: Qwen3-TTS fails to load with 5.24. The worker offers the larger models when it finds `voices/voices.json`.
+To invent other voices, edit and run `scripts/design_voices.py` there (it also needs Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign), copy the takes you
+like into `voices/`, and list them under `designed_voices` in `config.yaml`.
