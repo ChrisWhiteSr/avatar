@@ -1,4 +1,4 @@
-"""Speech to text and text to speech, both on the CPU."""
+"""Speech to text and text to speech, local or on a private GPU worker."""
 import re
 import warnings
 
@@ -10,14 +10,15 @@ RATE = 24_000
 
 
 class Speech:
-    def __init__(self, whisper_model, vocabulary=""):
+    def __init__(self, whisper_model, vocabulary="", *, device="cpu"):
         from faster_whisper import WhisperModel
         from kokoro import KPipeline
 
         torch.set_num_threads(8)
         self.vocabulary = vocabulary
-        self.whisper = WhisperModel(whisper_model, device="cpu", compute_type="int8", cpu_threads=8)
-        self.tts = KPipeline(lang_code="a", repo_id="hexgrad/Kokoro-82M")
+        precision = "int8_float16" if device == "cuda" else "int8"
+        self.whisper = WhisperModel(whisper_model, device=device, compute_type=precision, cpu_threads=8)
+        self.tts = KPipeline(device=device, lang_code="a", repo_id="hexgrad/Kokoro-82M")
         self.speak("Ready to talk.", "af_heart")
         self.hear(np.zeros(16_000, dtype=np.float32))
 
