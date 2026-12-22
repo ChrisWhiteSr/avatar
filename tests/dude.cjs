@@ -42,6 +42,24 @@ const [url, dir] = process.argv.slice(2);
   }, vowel);
   console.log(at(), "near-black mouth pixels:", dark);
   if (dark > 100) fail("black patch under the teeth");
+  // He turns and tilts his head to think. The inside of his closed mouth must not show through the lower edge of the moustache.
+  await p.setViewportSize({ width: 900, height: 900 });
+  await p.evaluate(() => { window.savedState = head.getState; head.getState = () => "Thinking"; });
+  await p.waitForFunction(() => { const a = head.renderer.mixer._actions.find((a) => a._clip.name.endsWith("think_part_2") && a.isRunning() && a.getEffectiveWeight() > 0.99); return a && a.time > 0.3; }, null, { timeout: 20000 });
+  const tilted = (await p.screenshot({ path: `${dir}/dude-think.png` })).toString("base64");
+  const gaps = await p.evaluate(async (b64) => {
+    head.getState = window.savedState; delete window.savedState;
+    const i = new Image(); i.src = `data:image/png;base64,${b64}`; await i.decode();
+    const c = document.createElement("canvas").getContext("2d");
+    c.drawImage(i, -350, -375);
+    const d = c.getImageData(0, 0, 200, 135).data;
+    let n = 0;
+    for (let k = 0; k < d.length; k += 4) if (d[k] < 80) n++;
+    return n;
+  }, tilted);
+  console.log(at(), "dark moustache pixels while thinking:", gaps);
+  if (gaps > 130) fail("dark gaps between moustache and lip while thinking");
+  await p.setViewportSize({ width: 640, height: 640 }); await p.waitForTimeout(500);
   await p.fill("#text", "In three sentences, what is this project about?"); await p.press("#text", "Enter");
   await p.waitForFunction(() => head.isAudioPlaying, null, { timeout: 30000 });
   let peak = 0, shots = 0;

@@ -112,7 +112,9 @@ for i, x in enumerate(xs):
         p = top[i] * (1 - f) + bottom[i] * f
         # Place cavity behind the teeth arch and deeper toward the back of the mouth
         arch_z = front[2] - 0.0145 - (x / 0.022) ** 2 * 0.012
-        p = np.array((p[0], p[1], min(p[2] - 0.013, arch_z)), "<f4")
+        # Lower it by 3 mm, 5 at the corners. The camera looks slightly down, and he tilts his head to think, so things this far back appear higher:
+        # level with the lips, it showed as dark gaps through the thin lower edge of the moustache
+        p = np.array((p[0] * (1 - 0.08 * lat ** 2), p[1] - 0.003 - 0.002 * lat ** 2, min(p[2] - 0.013, arch_z)), "<f4")
         # Smooth, rounded warm tongue in the lower center; darker warm shadow above/behind
         tf = np.clip((f - 0.36 - 0.32 * lat ** 2) / 0.50, 0, 1)
         tf = tf * tf * (3 - 2 * tf)
