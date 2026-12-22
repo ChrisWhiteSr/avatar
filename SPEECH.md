@@ -33,3 +33,21 @@ Set `speech_url: http://speech-worker:18792` using the worker's actual
 tailnet IP or MagicDNS name. HTTP carries voice, text and a bearer token,
 so use only the encrypted private tailnet. Never use Funnel.
 Remove this route with `tailscale serve --tcp=18792 off`.
+
+## Native Windows with NVIDIA
+
+Use a private folder containing the worker files and shared key described
+above. In Command Prompt with uv installed, run these commands instead of
+the Linux setup. The CUDA wheel is large and needs a compatible driver.
+
+```bat
+uv venv --python 3.12
+uv pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128
+uv pip install kokoro==0.9.4 faster-whisper==1.2.1 transformers==5.27.1 fastapi uvicorn https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+set "PATH=%CD%\.venv\Lib\site-packages\torch\lib;%PATH%"
+.venv\Scripts\python.exe speech_worker.py base.en
+```
+
+The PATH setting lets CTranslate2 find the CUDA libraries in PyTorch.
+Repeat it in each new shell. Use the same Tailscale Serve command above
+from Windows. No WSL installation or port forwarding into WSL is needed.
