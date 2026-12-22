@@ -1,3 +1,5 @@
+import { hideBoard, newAnswer, paint, stopDrawing } from "./board.js";
+
 const $ = (id) => document.getElementById(id);
 const cfg = await (await fetch("config")).json();
 document.title = cfg.name;
@@ -6,7 +8,7 @@ const asked = new URLSearchParams(location.search).get("face");
 if (cfg.faces.some((f) => f.id === asked)) { localStorage.setItem("face", asked); history.replaceState(null, "", location.pathname); }
 
 let ws, head, vad, micOn = false, ready = false, thinking = false, turn = -1, spoken = "", retry = 500, replaced = false;
-let ignoreBefore = -1, epoch = 0;
+let ignoreBefore = -1, epoch = 0, lastCue;
 
 const status = (t) => { $("status").textContent = t; };
 const speaking = () => Boolean(head?.isSpeaking || head?.speechQueue?.length || head?.isAudioPlaying);
@@ -89,7 +91,7 @@ function voiceNote(text) { $("voiceNote").textContent = text; $("voiceNote").hid
 const speechModel = () => cfg.voiceModels?.length ? $("speech").value : "kokoro";
 
 function setup(fresh = false) {
-  ready = false; hush(); voiceNote(""); $("text").disabled = true;
+  ready = false; hush(); hideBoard(); voiceNote(""); $("text").disabled = true;
   status(fresh ? "Starting over" : "Reading up on the project");
   send({ type: "setup", epoch: ++epoch, project: $("project").value, model: cfg.models ? $("model").value : undefined, face: $("faces").value,
     voice: localStorage.getItem(`voice:${$("faces").value}`) ?? undefined,
@@ -102,20 +104,32 @@ function handle(m) {
   if (m.type !== "replaced" && m.epoch != null && m.epoch !== epoch) return;
   if (m.type === "ready" && m.project !== $("project").value) return;
   if (m.type === "ready") { ready = true; $("text").disabled = false; $("mic").disabled = micBusy; }
-  else if (m.type === "you") { turn = m.turn ?? turn; head.stopSpeaking(); $("you").textContent = m.text; $("said").textContent = spoken = ""; thinking = true; }
+  else if (m.type === "you") { turn = m.turn ?? turn; lastCue = null; newAnswer(); head.stopSpeaking(); $("you").textContent = m.text; $("said").textContent = spoken = ""; thinking = true; }
   else if (m.type === "news") news = true;
   else if (m.type === "job") showJob(m);
   else if (m.type === "notice") notice(m.text);
   else if (m.type === "voice") voiceNote(m.text);
   else if (m.type === "looking") thinking = "looking";
   else if (m.type === "nothing") thinking = false;
+  else if (m.type === "draw" && m.turn === turn && turn > ignoreBefore) {
+    // A trailing sketch mustn't overtake the last queued sentence.
+    if (lastCue) lastCue.push(...m.board);
+    else paint(m.board);
+  }
   else if (m.type === "say") {
-    if (m.turn <= ignoreBefore) return;
-    turn = m.turn;
+    if (m.turn <= ignoreBefore || m.turn !== turn) return;
+    const cue = m.board ?? [];
+    if (m.words.length) lastCue = cue;
     const audioEpoch = epoch;
     const pcm = Uint8Array.from(atob(m.pcm), (c) => c.charCodeAt(0)).buffer;
     head.speakAudio({ audio: [pcm], words: m.words, wtimes: m.wtimes, wdurations: m.wdurations, shapes: m.shapes }, { isRaw: m.part }, // parts of one sentence follow each other without a pause
-      (w) => { if (audioEpoch !== epoch || m.turn !== turn) return; spoken += w; $("said").className = "speech"; $("said").innerHTML = ""; $("said").append(Object.assign(document.createElement("span"), { textContent: spoken })); });
+      (w) => {
+        if (audioEpoch !== epoch || m.turn !== turn) return;
+        if (lastCue === cue) lastCue = null;
+        if (cue.length) paint(cue.splice(0));
+        spoken += w; $("said").className = "speech";
+        $("said").replaceChildren(Object.assign(document.createElement("span"), { textContent: spoken }));
+      });
   }
   else if (m.type === "done") { thinking = false; console.info("timings", JSON.stringify(m.times)); }
   else if (m.type === "error") { thinking = false; notice(m.text); ready = true; $("text").disabled = false; $("mic").disabled = micBusy; }
@@ -123,6 +137,7 @@ function handle(m) {
 }
 
 function hush() {
+  stopDrawing();
   ignoreBefore = Math.max(ignoreBefore, turn);
   head?.stopSpeaking(); thinking = false;
 }

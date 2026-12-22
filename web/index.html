@@ -8,6 +8,7 @@
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#23282b">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="board.css">
 <script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/","talkinghead":"./vendor/talkinghead/talkinghead.mjs"}}</script>
 <script src="vendor/vad/ort.wasm.min.js" defer></script>
 <script src="vendor/vad/bundle.min.js" defer></script>
@@ -30,6 +31,10 @@
   </div>
 </header>
 <main>
+  <section id="board" hidden aria-label="Whiteboard">
+    <div>Whiteboard<button id="closeBoard" type="button" aria-label="Close whiteboard">Close</button></div>
+    <svg viewBox="-4 -4 448 448" role="img" aria-label="Drawing"></svg>
+  </section>
   <section id="job" hidden aria-label="Job for a coding agent">
     <h2 id="jobTitle"></h2>
     <p id="jobText"></p>
