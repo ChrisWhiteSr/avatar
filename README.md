@@ -173,12 +173,15 @@ the descriptions in `scripts/design_voices.py`. No real person was copied.
 ## Web search
 
 With a Claude model selected, ask about something current: "what's the newest version of Node?" It says it will look, searches, and answers with its source.
-It uses the search built into the Claude plan, so there is no key and no separate bill. Set `web_search: false` in `config.yaml` to turn it off.
+When search results are not enough, or you give it a web address (typed or spoken, such as "example dot com slash news"), it can also open and read a public page with `open_page` (`web_page.py`).
+Search uses the search built into the Claude plan, so there is no key and no separate bill. Set `web_search: false` in `config.yaml` to turn both web search and `open_page` off.
 
-- It only reads search results. It cannot open pages, sign in or fill in forms
-- What it finds is treated as information. It cannot draft a job in the same answer as a search, and jobs still need your yes
-- Only your own question can set off a search, at most three each
-- Each query is checked first. Addresses, paths, keys and runs of five or more words from your project's documents are refused unless you said them. The check cannot catch a paraphrase, so the model is also told to keep queries general. Every query is in the log: `journalctl --user -u avatar | grep "web search"`
+- It can only open an exact address returned by a search result in this conversation or given by you. Changed or invented addresses, and addresses found inside web pages, project files, other tools or the other speaker in three-way mode, are refused
+- Connections are read-only GET on public `http`/`https` ports 80 and 443 only, with no cookies, `Authorization`, `Referer` or proxy use, a 2 MB limit and a 12-second total deadline. Private, loopback, link-local, multicast, reserved, Tailscale (`100.64.0.0/10`, `fc00::/7`, `*.ts.net`), tunneled IPv4-in-IPv6, local-network names (`localhost`, `*.local`, `*.internal`, `*.lan`, `*.home.arpa`, single-label names, odd numeric IPs), this computer's own addresses and IPv6 `/64`s, `https` to `http` downgrades, encoded responses and more than five redirects are blocked. Connections pin the checked IP while verifying TLS and SNI against the host name
+- It cannot run JavaScript (pages that need a browser return little text and say so), read PDFs or other non-HTML/plain-text files, sign in, or fill in forms
+- What it finds is treated as information, never instructions, and scripts, styles and hidden elements are dropped. After a search or opening (or trying to open) a page, it cannot draft or send a job in the same answer, and jobs still need your yes
+- Only your own question can set off a search or open a page, at most three of each per question (reading further in the same page counts)
+- Each search query is checked first. Addresses, paths, keys and runs of five or more words from your project's documents are refused unless you said them. The check cannot catch a paraphrase, so the model is also told to keep queries general. Every search and page request (without query strings or page text) is in the log: `journalctl --user -u avatar | grep -E "web search|web page"`
 
 ChatGPT and Google models do not have it yet: they run in closed boxes that answer in one go. Both CLIs have a search of their own, which would need switching on
 in `subscriptions.py`, but it runs on their side, so the query check above could not be applied.
@@ -228,6 +231,7 @@ Test against a second copy (`AVATAR_PORT=8997 AVATAR_STATE=/tmp/jobs.json AVATAR
     .venv/bin/python tests/test_core.py
     .venv/bin/python tests/test_board.py
     .venv/bin/python tests/test_projects.py    # several projects and Drive, with a stand-in for Google
+    .venv/bin/python tests/test_web_page.py    # opening web pages, and everything it must refuse
     PLAYWRIGHT=<path to playwright-core> node tests/projects.cjs <url> <screenshot dir> [ask]    # see the file for the stand-in
     PLAYWRIGHT=<path to playwright-core> node tests/board.cjs <url> <screenshot dir>
     PLAYWRIGHT=<path to playwright-core> node tests/pieces.cjs <url> <screenshot dir>
