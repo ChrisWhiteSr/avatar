@@ -30,22 +30,18 @@ VOICES = {
                     "Yeah, well, you know, I took a look at the whole thing, man, and it's all good. "
                     "There's a couple of loose ends, sure, but, uh, nothing that's gonna ruin anybody's afternoon."),
     # Deeper choices for the Dude. Original voices: describe a mood here, never a real person or a film character
-    "redwood": ("A man in his fifties with a very deep, resonant bass voice, warm and rounded, with a light rasp. Relaxed and easygoing Californian, "
-                "conversational at a natural pace, quietly amused. Clear studio recording.",
-                "Hey, there you are. So I read through the plan, and I like it. It's simple, it holds together, "
-                "and nobody has to get up early. There's one thing I'd change, but it can wait until after coffee."),
-    "driftwood": ("A man in his late fifties with a deep, gravelly, sun-worn bass-baritone voice, textured and a little husky. Laid-back West Coast surfer grown older, "
-                  "dry sense of humour, unhurried but clear and well articulated. Clear studio recording.",
-                  "All right, here's the good news. Nothing's on fire. The tests passed, the thing runs, "
-                  "and the one bug that's left is more of a personality trait. We can live with it, or we can fix it. Your call."),
-    "canyon": ("A man in his fifties with an extremely low, smooth, velvety bass voice, like a late night radio host. Calm, warm, intimate and relaxed, "
-               "American, steady natural pace, slightly husky at the ends of sentences. Clear studio recording.",
-               "Evening. I had a look around while you were out, and everything's in its place. "
-               "A couple of small things came up, nothing serious. Pull up a chair, and I'll walk you through them."),
-    "saltwater": ("A man in his late forties with a deep, warm, chesty baritone voice and a smile in it, slightly gravelly. Mellow, friendly Californian beach town American, "
-                  "loose and conversational with a natural lively rhythm, amused and good-humoured. Clear studio recording.",
-                  "Oh, this is a good one, you're gonna enjoy this. So it turns out the slow part wasn't slow at all, "
-                  "it was just waiting for something that never showed up. I know the feeling. Anyway, it's quick now."),
+    "driftwood": ("Gender: male. Age: sixty. Pitch: extremely low bass, the lowest possible. Texture: gravelly, rough, dark. Pace: steady "
+             "and calm. Mood: dry, intimate late night radio. American accent. Clear studio recording, close microphone.",
+             "Evening. All right, the tests passed, and nothing's on fire. There's one bug left, and it can wait. Sit down, have some "
+             "coffee, and I'll tell you about it."),
+    "canyon": ("Gender: male. Age: fifties. Pitch: extremely low bass, the lowest possible. Texture: smooth, velvety, dark. Pace: steady"
+             " and calm. Mood: intimate late night radio. American accent. Clear studio recording, close microphone.",
+             "Evening. I had a look around while you were out, and everything's in its place. A couple of small things came up, "
+             "nothing serious. Pull up a chair, and I'll walk you through them."),
+    "saltwater": ("A man with a deep, chesty, low-pitched voice, speaking low and relaxed to a friend. A little gravel, warm, natural "
+             "rhythm. American. Clear studio recording, close microphone.",
+             "Oh, this is a good one, you're gonna enjoy this. So it turns out the slow part wasn't slow at all, it was just waiting "
+             "for something that never showed up. I know the feeling. Anyway, it's quick now."),
 }
 
 

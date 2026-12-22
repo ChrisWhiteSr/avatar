@@ -18,5 +18,17 @@
  "dude-gravel": {
   "text": "Yeah, well, you know, I took a look at the whole thing, man, and it's all good. There's a couple of loose ends, sure, but, uh, nothing that's gonna ruin anybody's afternoon.",
   "made_from": "A man in his late fifties with a low, raspy, weathered American voice. Very relaxed and slow, dry sense of humour, speaks quietly and close to the microphone. Clear studio recording."
+ },
+ "driftwood": {
+  "text": "Evening. All right, the tests passed, and nothing's on fire. There's one bug left, and it can wait. Sit down, have some coffee, and I'll tell you about it.",
+  "made_from": "Gender: male. Age: sixty. Pitch: extremely low bass, the lowest possible. Texture: gravelly, rough, dark. Pace: steady and calm. Mood: dry, intimate late night radio. American accent. Clear studio recording, close microphone."
+ },
+ "canyon": {
+  "text": "Evening. I had a look around while you were out, and everything's in its place. A couple of small things came up, nothing serious. Pull up a chair, and I'll walk you through them.",
+  "made_from": "Gender: male. Age: fifties. Pitch: extremely low bass, the lowest possible. Texture: smooth, velvety, dark. Pace: steady and calm. Mood: intimate late night radio. American accent. Clear studio recording, close microphone."
+ },
+ "saltwater": {
+  "text": "Oh, this is a good one, you're gonna enjoy this. So it turns out the slow part wasn't slow at all, it was just waiting for something that never showed up. I know the feeling. Anyway, it's quick now.",
+  "made_from": "A man with a deep, chesty, low-pitched voice, speaking low and relaxed to a friend. A little gravel, warm, natural rhythm. American. Clear studio recording, close microphone."
  }
 }

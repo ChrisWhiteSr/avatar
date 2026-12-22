@@ -58,10 +58,9 @@ designed_voices:
   # face: dude puts a voice on the page with the samples, /voices.html
   - {id: dude, label: The Dude, face: dude, note: "The usual one. Deep and laid back"}
   - {id: dude-gravel, label: Old gravel, face: dude, note: "Low and raspy"}
-  - {id: redwood, label: Redwood, face: dude, note: "Very deep, warm and round, with a light rasp"}
-  - {id: driftwood, label: Driftwood, face: dude, note: "Deep and gravelly, weathered, dry"}
-  - {id: canyon, label: Canyon, face: dude, note: "The lowest. Smooth, calm, late-night radio"}
-  - {id: saltwater, label: Saltwater, face: dude, note: "Deep and chesty, with a smile and more life in it"}
+  - {id: driftwood, label: Driftwood, face: dude, note: "Deep and gravelly, dry"}
+  - {id: canyon, label: Canyon, face: dude, note: "Deep and smooth, late-night radio"}
+  - {id: saltwater, label: Saltwater, face: dude, note: "The fullest and deepest. Warm, unhurried, a little gravel"}
 
 # Coding agents the avatar can hand jobs to, through the t3 command (T3 Code). Every job needs a yes from you first.
 # These agents can change files and run commands. allow lists the Tailscale logins that may use this; the computer it runs on always may.
