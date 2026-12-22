@@ -12,8 +12,10 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 sys.path[:0] = [str(Path(__file__).parent.parent), str(Path(__file__).parent)]
+from claude_agent_sdk import tool
+
 import transcripts
-from brain import Brain
+from brain import Brain, logged
 from drive import Drive, DriveError
 from fake_google import Google
 from knowledge import Project, redact
@@ -46,6 +48,7 @@ class Base(unittest.IsolatedAsyncioTestCase):
 
     async def brain(self, *projects):
         b = Brain(CFG, list(projects))
+        b.look = "a man in a robe"  # as the server sets it
         made = {}
         async def connect(_path, search, read):
             made.update(search=search.handler, read=read.handler)
@@ -68,6 +71,16 @@ class CodeProjects(Base):
         self.assertIn("[Alpha (code folder)]", await use("read", path="README.md", project="alpha"))
         for path in ("../beta/README.md", str(self.dir / "beta/README.md")):
             self.assertIn("No readable file", await use("read", path=path, project="Alpha"))
+
+    async def test_a_failing_tool_leaves_a_traceback(self):
+        @tool("search", "", {})
+        async def broken(a):
+            raise TypeError("'str' object is not callable")
+        with self.assertLogs("avatar", "ERROR") as log, self.assertRaises(TypeError):
+            await logged(broken).handler({"query": "private words"})
+        self.assertIn("search failed: TypeError", log.output[0].splitlines()[0])  # the line the health check shows
+        self.assertIn("in broken", log.output[0])
+        self.assertNotIn("private words", log.output[0])
 
     async def test_one_project_works_as_before(self):
         b, use = await self.brain(self.alpha)

@@ -1,5 +1,6 @@
 """One open Claude session per conversation, on the signed-in subscription. The projects it can look into can change while it runs."""
 import asyncio
+import dataclasses
 import datetime
 import logging
 import os
@@ -15,6 +16,7 @@ import panel
 from board import BoardStream, INSTRUCTIONS
 
 HERE = Path(__file__).parent.resolve()
+log = logging.getLogger("avatar")
 
 # Never bill an API key by accident: only the claude.ai sign-in is used.
 for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
@@ -97,6 +99,19 @@ def _text(s):
 
 
 LOOKS = "On the screen {user} sees you as {look}. That is what you look and sound like in this conversation. Don't bring it up unless asked.\n\n"
+
+
+def logged(t):
+    """The SDK turns a tool's exception into a short message for the model. Keep the whole story in the log."""
+    run = t.handler
+
+    async def handler(a):
+        try:
+            return await run(a)
+        except Exception as e:
+            log.exception("tool %s failed: %s: %s", t.name, type(e).__name__, e)
+            raise
+    return dataclasses.replace(t, handler=handler)
 
 
 class Brain:
@@ -198,7 +213,7 @@ class Brain:
             return f"Not drafted: {p} Ask the user which project they mean."
         return p if p.source != "Google Drive" else "Not drafted: coding agents only work in the code folder, not in Google Drive. Ask the user which code project it is for."
 
-    async def look(self, ps, find):
+    async def look_in(self, ps, find):
         """Run a lookup in some hot projects, and drop what comes from any that were closed meanwhile."""
         found = await asyncio.gather(*(asyncio.to_thread(find, p) for p in ps))
         return self.seen("\n\n".join(f"[{named(p)}]\n{text}" for p, text in zip(ps, found) if any(h is p for h in self.hot))
@@ -297,15 +312,15 @@ class Brain:
         async def search(a):
             if a.get("project") or not self.hot:
                 p = self.pick(a.get("project"))
-                return _text(p) if isinstance(p, str) else await self.look([p], lambda p: p.search(a["query"]))
+                return _text(p) if isinstance(p, str) else await self.look_in([p], lambda p: p.search(a["query"]))
             ps = list(self.hot)
-            return await self.look(ps, lambda p: p.search(a["query"], **({"limit": max(5, 25 // len(ps))} if len(ps) > 1 else {})))
+            return await self.look_in(ps, lambda p: p.search(a["query"], **({"limit": max(5, 25 // len(ps))} if len(ps) > 1 else {})))
 
         @tool("read", "Read a file of a hot project by the path search gave, from a starting line (use 1 for the top).", {
             "type": "object", "required": ["path"], "properties": {"path": {"type": "string"}, "start": {"type": "integer"}, "project": project}})
         async def read(a):
             p = self.pick(a.get("project"))
-            return _text(p) if isinstance(p, str) else await self.look([p], lambda p: p.read(a["path"], int(a.get("start") or 1)))
+            return _text(p) if isinstance(p, str) else await self.look_in([p], lambda p: p.read(a["path"], int(a.get("start") or 1)))
 
         everyone = bool(self.cfg.get("share_talks"))
 
@@ -363,7 +378,7 @@ class Brain:
             system_prompt={"type": "file", "path": path},
             tools=["WebSearch"] if self.web else [],
             hooks={"PreToolUse": [HookMatcher(matcher="WebSearch", hooks=[self.check_search])]},
-            mcp_servers={"project": create_sdk_mcp_server("project", tools=[search, read, *self.checks, *self.extra])},
+            mcp_servers={"project": create_sdk_mcp_server("project", tools=[logged(t) for t in (search, read, *self.checks, *self.extra)])},
             allowed_tools=[*(f"mcp__project__{t}" for t in ["search", "read", *(t.name for t in self.checks), *(["draft_job", "send_job", "job_status"] if self.extra else [])]), *(["WebSearch"] if self.web else [])],
             strict_mcp_config=True,
             setting_sources=[],
